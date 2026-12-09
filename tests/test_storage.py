@@ -51,9 +51,9 @@ def test_latest_opportunities_selects_only_newest_per_ticker():
         storage.latest_opportunities(25)
     sql, params = fetch.call_args.args
     assert "NOT EXISTS" in sql
-    assert "newer.asof > current.asof" in sql
-    assert "newer.asof = current.asof AND newer.id > current.id" in sql
-    assert "ORDER BY current.probability DESC" in sql
+    assert "newer.asof > o.asof" in sql
+    assert "newer.asof = o.asof AND newer.id > o.id" in sql
+    assert "ORDER BY o.probability DESC" in sql
     assert params == (25,)
 
 def test_latest_opportunities_clamps_limit():

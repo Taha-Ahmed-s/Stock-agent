@@ -4,6 +4,7 @@ from unittest.mock import patch
 import joblib
 import numpy as np
 import pandas as pd
+import pytest
 from agent import model, pipeline, analyzer
 from tests.test_core import sample_prices
 
@@ -30,12 +31,17 @@ def test_train_model_saves_and_predicts():
         assert rec.called
 
 def test_train_model_rejects_small_dataset():
-    try:
+    with pytest.raises(ValueError, match="labelled rows"):
         model.train_model(synthetic_dataset(50))
-    except ValueError as exc:
-        assert "labelled rows" in str(exc)
-    else:
-        raise AssertionError("expected ValueError")
+
+def test_train_model_rejects_non_dataframe_before_accessing_length():
+    for invalid in (None, [], "not a dataframe"):
+        with pytest.raises(ValueError, match="pandas DataFrame"):
+            model.train_model(invalid)
+
+def test_train_model_rejects_missing_columns():
+    with pytest.raises(ValueError, match="model features"):
+        model.train_model(pd.DataFrame({"target": [0, 1]}))
 
 class FakeModel:
     def predict_proba(self, X): return np.array([[0.2, 0.8]])
@@ -47,7 +53,7 @@ def test_analyze_ticker_records_opportunity_with_datetime():
         result = analyzer.analyze_ticker("AAPL", bundle)
     assert result["decision"] in {"RESEARCH_CANDIDATE", "WATCHLIST", "REJECT"}
     args = rec.call_args[0]
-    assert hasattr(args[1], "year")   # asof is a datetime, not an ISO string with timezone suffix
+    assert hasattr(args[1], "year")
 
 def test_run_scan_filters_unknown_tickers_and_counts_failures():
     news = [{"title": "t", "url": "u", "published": "", "text": "", "tickers": ["AAPL", "ZZZZ"]}]
@@ -75,7 +81,6 @@ def test_scan_limit_is_clamped():
         out = pipeline.run_scan(99999, "q")
     assert out["scanned"] <= 500
 
-
 def test_train_model_keeps_all_same_date_rows_in_one_partition():
     base=synthetic_dataset(700)
     repeated=pd.concat([base,base.assign(ret1=base["ret1"]*0.9)])
@@ -87,13 +92,8 @@ def test_train_model_keeps_all_same_date_rows_in_one_partition():
     assert metrics["calibration_date_end"] < metrics["holdout_date_start"]
     assert metrics["fit_rows"]+metrics["calibration_rows"]+metrics["holdout_rows"] < len(repeated)
 
-
 def test_train_model_rejects_non_binary_targets():
     data=synthetic_dataset()
     data.iloc[0,data.columns.get_loc("target")]=2
-    try:
+    with pytest.raises(ValueError, match="binary values"):
         model.train_model(data)
-    except ValueError as exc:
-        assert "binary values" in str(exc)
-    else:
-        raise AssertionError("expected ValueError")

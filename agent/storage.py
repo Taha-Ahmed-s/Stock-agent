@@ -103,14 +103,14 @@ def latest_opportunities(limit=100):
     """
     safe_limit = max(1, min(int(limit), 500))
     sql = (
-        "SELECT current.* FROM opportunities AS current "
+        "SELECT o.* FROM opportunities AS o "
         "WHERE NOT EXISTS ("
         "SELECT 1 FROM opportunities AS newer "
-        "WHERE newer.ticker = current.ticker "
-        "AND (newer.asof > current.asof OR "
-        "(newer.asof = current.asof AND newer.id > current.id))"
-        ") ORDER BY current.probability DESC, current.risk_score ASC, "
-        "current.asof DESC, current.id DESC LIMIT %s"
+        "WHERE newer.ticker = o.ticker "
+        "AND (newer.asof > o.asof OR "
+        "(newer.asof = o.asof AND newer.id > o.id))"
+        ") ORDER BY o.probability DESC, o.risk_score ASC, "
+        "o.asof DESC, o.id DESC LIMIT %s"
     )
     return fetch_all(sql, (safe_limit,))
 

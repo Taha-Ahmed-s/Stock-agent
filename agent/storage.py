@@ -95,8 +95,24 @@ def record_model_run(status, metrics, note):
 
 
 def latest_opportunities(limit=100):
-    return fetch_all("SELECT * FROM opportunities ORDER BY probability DESC, risk_score ASC LIMIT %s",
-                     (int(limit),))
+    """Return only each ticker's newest opportunity, then rank those current records.
+
+    The id tie-breaker makes selection deterministic when a ticker has multiple
+    records with the same asof timestamp. The anti-join works on MySQL and
+    supported MariaDB versions without requiring window functions.
+    """
+    safe_limit = max(1, min(int(limit), 500))
+    sql = (
+        "SELECT current.* FROM opportunities AS current "
+        "WHERE NOT EXISTS ("
+        "SELECT 1 FROM opportunities AS newer "
+        "WHERE newer.ticker = current.ticker "
+        "AND (newer.asof > current.asof OR "
+        "(newer.asof = current.asof AND newer.id > current.id))"
+        ") ORDER BY current.probability DESC, current.risk_score ASC, "
+        "current.asof DESC, current.id DESC LIMIT %s"
+    )
+    return fetch_all(sql, (safe_limit,))
 
 
 def table_counts():

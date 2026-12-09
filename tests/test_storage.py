@@ -1,4 +1,4 @@
-"""Checks every SQL statement has as many placeholders as values (the original code had a mismatch)."""
+"""Checks persistence SQL shape and current-opportunity selection."""
 from unittest.mock import patch
 import pandas as pd
 from agent import storage
@@ -44,4 +44,19 @@ def test_price_insert_handles_nan_and_matches_placeholders():
     frame = pd.DataFrame({"Open": [1.0, float("nan")], "High": [2, 2], "Low": [1, 1], "Close": [1.5, 1.5],
                           "Adj Close": [1.5, 1.5], "Volume": [10, 20]}, index=pd.to_datetime(["2020-01-02", "2020-01-03"]))
     conn = run(storage.save_prices, "AAPL", frame)
-    assert conn.calls[0][1][1][2] is None   # NaN stored as NULL
+    assert conn.calls[0][1][1][2] is None
+
+def test_latest_opportunities_selects_only_newest_per_ticker():
+    with patch.object(storage, "fetch_all", return_value=[]) as fetch:
+        storage.latest_opportunities(25)
+    sql, params = fetch.call_args.args
+    assert "NOT EXISTS" in sql
+    assert "newer.asof > o.asof" in sql
+    assert "newer.asof = o.asof AND newer.id > o.id" in sql
+    assert "ORDER BY o.probability DESC" in sql
+    assert params == (25,)
+
+def test_latest_opportunities_clamps_limit():
+    with patch.object(storage, "fetch_all", return_value=[]) as fetch:
+        storage.latest_opportunities(100000)
+    assert fetch.call_args.args[1] == (500,)

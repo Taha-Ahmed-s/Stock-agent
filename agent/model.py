@@ -32,11 +32,13 @@ def train_model(dataset,extra_metrics=None,horizon_sessions=HORIZON_DAYS):
     Rows from different tickers on the same date always stay in the same partition.
     The purge prevents forward-return labels from crossing partition boundaries.
     """
+    if not isinstance(dataset,pd.DataFrame):
+        raise ValueError("Training data must be a pandas DataFrame.")
+    if not set(FEATURES+['target']).issubset(dataset.columns):
+        raise ValueError("Training data must contain all model features and a target column.")
     if len(dataset)<MIN_TRAIN_ROWS:
         raise ValueError(f"Need at least {MIN_TRAIN_ROWS} labelled rows; got {len(dataset)}.")
-    if not isinstance(dataset,pd.DataFrame) or not set(FEATURES+['target']).issubset(dataset.columns):
-        raise ValueError("Training data must contain all model features and a target column.")
-    if not isinstance(horizon_sessions,int) or horizon_sessions<1:
+    if not isinstance(horizon_sessions,int) or isinstance(horizon_sessions,bool) or horizon_sessions<1:
         raise ValueError("horizon_sessions must be a positive integer.")
 
     dataset=dataset.copy()

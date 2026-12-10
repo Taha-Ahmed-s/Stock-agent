@@ -40,26 +40,35 @@ def _price_series(frame):
 
 
 def _evaluate_one(opportunity, stock_frame, benchmark_series, horizon=HORIZON_DAYS):
-    """Calculate an outcome only when both series share entry and exit sessions."""
+    """Evaluate from the first shared session AFTER the signal's price date.
+
+    Missing provider dates are retryable: they remain pending instead of being
+    written as terminal unavailable outcomes. Only malformed stored evidence is
+    terminally unavailable.
+    """
     try:
         evidence = opportunity.get("evidence_json") or "{}"
         if isinstance(evidence, str):
             evidence = json.loads(evidence)
-        entry_date = date.fromisoformat(str(evidence["last_price_date"])[:10])
+        signal_date = date.fromisoformat(str(evidence["last_price_date"])[:10])
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return {"status": "unavailable", "reason": "Missing or invalid prediction price date."}
 
     stock = _price_series(stock_frame)
-    if entry_date not in stock.index:
-        return {"status": "unavailable", "reason": "Prediction entry date is absent from stock price history."}
-    common_dates = sorted(set(stock.index).intersection(benchmark_series.index))
-    if entry_date not in common_dates:
-        return {"status": "pending", "reason": "Benchmark does not yet contain the entry session."}
-    start = common_dates.index(entry_date)
-    exit_index = start + int(horizon)
-    if exit_index >= len(common_dates):
-        return {"status": "pending", "reason": "Five future shared trading sessions are not available yet."}
+    if stock.empty or benchmark_series is None or benchmark_series.empty:
+        return {"status": "pending", "reason": "Stock or benchmark price history is not available yet."}
 
+    common_dates = sorted(
+        d for d in set(stock.index).intersection(benchmark_series.index)
+        if d > signal_date
+    )
+    if not common_dates:
+        return {"status": "pending", "reason": "No shared session after the signal date is available yet."}
+    exit_index = int(horizon)
+    if exit_index >= len(common_dates):
+        return {"status": "pending", "reason": f"{horizon} future shared sessions after entry are not available yet."}
+
+    entry_date = common_dates[0]
     exit_date = common_dates[exit_index]
     stock_entry = float(stock.loc[entry_date])
     stock_exit = float(stock.loc[exit_date])
@@ -84,7 +93,9 @@ def _evaluate_one(opportunity, stock_frame, benchmark_series, horizon=HORIZON_DA
         "horizon_sessions": int(horizon),
         "benchmark_ticker": BENCHMARK_TICKER,
         "price_source": "Yahoo Finance via yfinance; adjusted close",
+        "entry_rule": "next shared trading-session close after signal price date",
     }
+
 
 
 def update_pending_outcomes(limit=500):
@@ -126,3 +137,39 @@ def update_pending_outcomes(limit=500):
 def get_performance_report():
     """Return aggregate forward-test outcomes grouped by original decision."""
     return performance_summary()
+
+
+def wilson_interval(wins, observations, z=1.959963984540054):
+    """Return a 95% Wilson interval for a binomial win rate, or None if empty."""
+    n = int(observations or 0)
+    k = int(wins or 0)
+    if n <= 0:
+        return None, None
+    proportion = k / n
+    denominator = 1 + z * z / n
+    center = (proportion + z * z / (2 * n)) / denominator
+    margin = (
+        z
+        * ((proportion * (1 - proportion) / n + z * z / (4 * n * n)) ** 0.5)
+        / denominator
+    )
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
+def get_decision_quality_report():
+    """Return outcome coverage and matured results by decision and probability band."""
+    from .storage import decision_quality_rows, performance_outcome_counts
+    report = {
+        "coverage": performance_outcome_counts(),
+        "by_decision": decision_quality_rows("decision"),
+        "by_probability": decision_quality_rows("probability"),
+    }
+    for section in ("by_decision", "by_probability"):
+        for row in report[section]:
+            n = int(row.get("observations") or 0)
+            wins = int(row.get("wins") or 0)
+            low, high = wilson_interval(wins, n)
+            row["win_rate"] = wins / n if n else None
+            row["win_rate_95ci_low"] = low
+            row["win_rate_95ci_high"] = high
+    return report

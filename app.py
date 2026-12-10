@@ -50,6 +50,7 @@ except Exception as exc:
     st.stop()
 
 from agent.storage import (latest_opportunities, table_counts, recent_documents, recent_model_runs)  # noqa: E402
+from agent.performance import get_decision_quality_report  # noqa: E402
 from agent.model import load_model  # noqa: E402
 
 
@@ -206,8 +207,59 @@ def page_system():
             st.code("\n".join(lines) or "(empty)")
 
 
+def page_performance():
+    st.subheader("Forward performance")
+    st.caption(
+        "Observed five-session outcomes from saved predictions. This is not a "
+        "portfolio backtest and does not establish future profitability."
+    )
+    try:
+        report = get_decision_quality_report()
+    except Exception as exc:
+        log.exception("Could not load forward performance report")
+        st.error(f"Could not load performance outcomes: {exc}")
+        return
+    coverage = report["coverage"]
+    cols = st.columns(4)
+    cols[0].metric("Predictions recorded", int(coverage.get("predictions") or 0))
+    cols[1].metric("Matured outcomes", int(coverage.get("matured") or 0))
+    cols[2].metric("Still pending", int(coverage.get("pending") or 0))
+    cols[3].metric("Unavailable", int(coverage.get("unavailable") or 0))
+    columns = [
+        "group_name", "observations", "wins", "win_rate",
+        "win_rate_95ci_low", "win_rate_95ci_high",
+        "avg_cost_adjusted_return", "avg_cost_adjusted_excess_return",
+        "avg_benchmark_return",
+    ]
+    st.markdown("#### Results by original decision")
+    if report["by_decision"]:
+        show_table(pd.DataFrame(report["by_decision"])[columns])
+    else:
+        st.info("No matured forward outcomes yet. Run the performance updater after predictions have five future trading sessions.")
+    st.markdown("#### Results by predicted-probability band")
+    if report["by_probability"]:
+        show_table(pd.DataFrame(report["by_probability"])[columns])
+    else:
+        st.info("Probability-band results will appear when forward outcomes mature.")
+    small_samples = [
+        row for section in ("by_decision", "by_probability")
+        for row in report[section]
+        if int(row.get("observations") or 0) < 30
+    ]
+    if small_samples:
+        st.warning(
+            "Some groups have fewer than 30 observations. Treat their win rates "
+            "and averages as preliminary; the 95% Wilson intervals show sampling uncertainty."
+        )
+    st.caption(
+        "Win = positive cost-adjusted stock return. Returns are decimals (0.01 = 1%). "
+        "The confidence interval applies to the win rate, not to average returns. "
+        "Probability bands use the probability saved at prediction time."
+    )
+
+
 PAGES = {"Overview": page_overview, "Discover & scan": page_scan, "Train model": page_train,
-         "Evidence & data": page_evidence, "System": page_system}
+         "Forward performance": page_performance, "Evidence & data": page_evidence, "System": page_system}
 
 st.title("Stock Opportunity Agent")
 st.caption("Research prototype only. No live trades are placed. Probabilities are estimates, not guarantees.")

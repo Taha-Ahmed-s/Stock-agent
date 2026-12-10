@@ -117,8 +117,8 @@ def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome)
         "(opportunity_id,ticker,prediction_asof,status,entry_date,exit_date,"
         "entry_price,exit_price,benchmark_ticker,benchmark_entry_price,benchmark_exit_price,"
         "stock_return,benchmark_return,excess_return,cost_adjusted_return,"
-        "cost_adjusted_excess_return,horizon_sessions,price_source,reason,retrieved_at) "
-        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+        "cost_adjusted_excess_return,horizon_sessions,price_source,entry_rule,reason,retrieved_at) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
         "ON DUPLICATE KEY UPDATE opportunity_id=opportunity_id"
     )
     values = (
@@ -130,7 +130,7 @@ def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome)
         outcome.get("benchmark_return"), outcome.get("excess_return"),
         outcome.get("cost_adjusted_return"), outcome.get("cost_adjusted_excess_return"),
         outcome.get("horizon_sessions"), outcome.get("price_source"),
-        outcome.get("reason"), utcnow(),
+        outcome.get("entry_rule"), outcome.get("reason"), utcnow(),
     )
     with connect() as con:
         con.execute(sql, values)
@@ -161,3 +161,54 @@ def recent_documents(limit=100):
 def recent_model_runs(limit=10):
     return fetch_all("SELECT id,created_at,status,metrics_json FROM model_runs ORDER BY id DESC LIMIT %s",
                      (int(limit),))
+
+
+def decision_quality_rows(group_by="decision"):
+    """Aggregate matured forward outcomes by decision or predicted-probability band."""
+    if group_by == "decision":
+        group_expr = "o.decision"
+        order_expr = "o.decision"
+    elif group_by == "probability":
+        group_expr = (
+            "CASE WHEN o.probability < 0.50 THEN '<0.50' "
+            "WHEN o.probability < 0.55 THEN '0.50-0.549' "
+            "WHEN o.probability < 0.70 THEN '0.55-0.699' "
+            "WHEN o.probability < 0.80 THEN '0.70-0.799' "
+            "ELSE '>=0.80' END"
+        )
+        order_expr = (
+            "CASE WHEN o.probability < 0.50 THEN 1 "
+            "WHEN o.probability < 0.55 THEN 2 "
+            "WHEN o.probability < 0.70 THEN 3 "
+            "WHEN o.probability < 0.80 THEN 4 ELSE 5 END"
+        )
+    else:
+        raise ValueError("group_by must be 'decision' or 'probability'")
+    sql = (
+        "SELECT " + group_expr + " AS group_name, COUNT(*) AS observations, "
+        "SUM(CASE WHEN p.cost_adjusted_return > 0 THEN 1 ELSE 0 END) AS wins, "
+        "AVG(p.cost_adjusted_return) AS avg_cost_adjusted_return, "
+        "AVG(p.cost_adjusted_excess_return) AS avg_cost_adjusted_excess_return, "
+        "AVG(p.benchmark_return) AS avg_benchmark_return "
+        "FROM performance_outcomes AS p "
+        "JOIN opportunities AS o ON o.id = p.opportunity_id "
+        "WHERE p.status = 'matured' GROUP BY " + group_expr +
+        " ORDER BY " + order_expr
+    )
+    return fetch_all(sql)
+
+
+def performance_outcome_counts():
+    """Count all predictions and their outcome states, including those still pending."""
+    sql = (
+        "SELECT COUNT(*) AS predictions, "
+        "SUM(CASE WHEN p.status = 'matured' THEN 1 ELSE 0 END) AS matured, "
+        "SUM(CASE WHEN p.status = 'unavailable' THEN 1 ELSE 0 END) AS unavailable, "
+        "SUM(CASE WHEN p.id IS NULL THEN 1 ELSE 0 END) AS pending "
+        "FROM opportunities AS o LEFT JOIN performance_outcomes AS p "
+        "ON p.opportunity_id = o.id"
+    )
+    rows = fetch_all(sql)
+    return rows[0] if rows else {
+        "predictions": 0, "matured": 0, "unavailable": 0, "pending": 0
+    }

@@ -8,6 +8,19 @@ import pytest
 from agent import model, pipeline, analyzer
 from tests.test_core import sample_prices
 
+@pytest.fixture(autouse=True)
+def avoid_database_for_scan_tests(monkeypatch):
+    monkeypatch.setattr(
+        pipeline,
+        "record_observed_universe_snapshot",
+        lambda symbols: {
+            "id": 1,
+            "as_of_date": "2026-12-10",
+            "symbol_count": len(pipeline.common_stock_symbols(symbols)),
+        },
+    )
+
+
 def synthetic_dataset(n=700):
     rng = np.random.default_rng(1)
     data = pd.DataFrame(rng.normal(size=(n, len(model.FEATURES))), columns=model.FEATURES,
@@ -173,3 +186,47 @@ def test_run_scan_continues_when_news_provider_is_unavailable():
     assert out["universe_count"] == 1
     assert out["queued"] == 1
     assert out["model_available"] is False
+
+
+
+def test_run_scan_persists_observed_universe_snapshot_without_blocking_scan():
+    snapshot = {
+        "id": 22, "as_of_date": "2026-12-10",
+        "symbol_count": 2, "source": "Nasdaq screener API",
+    }
+    with patch.object(pipeline, "fetch_google_news", return_value=[]), \
+         patch.object(pipeline, "get_us_tickers", return_value=["AAPL", "MSFT"]), \
+         patch.object(pipeline, "record_observed_universe_snapshot", return_value=snapshot) as save, \
+         patch.object(pipeline, "load_model", return_value=None):
+        out = pipeline.run_scan(10, "q")
+
+    save.assert_called_once_with(["AAPL", "MSFT"])
+    assert out["universe_snapshot"] == snapshot
+    assert out["universe_snapshot_error"] is None
+
+
+def test_run_scan_survives_snapshot_persistence_failure():
+    with patch.object(pipeline, "fetch_google_news", return_value=[]), \
+         patch.object(pipeline, "get_us_tickers", return_value=["AAPL"]), \
+         patch.object(
+             pipeline, "record_observed_universe_snapshot",
+             side_effect=RuntimeError("database unavailable"),
+         ), \
+         patch.object(pipeline, "load_model", return_value=None):
+        out = pipeline.run_scan(10, "q")
+
+    assert out["universe_snapshot"] is None
+    assert out["universe_snapshot_error"] == "database unavailable"
+    assert out["universe_count"] == 1
+
+
+def test_run_scan_does_not_record_snapshot_when_universe_provider_fails():
+    with patch.object(pipeline, "fetch_google_news", return_value=[]), \
+         patch.object(pipeline, "get_us_tickers", side_effect=RuntimeError("provider unavailable")), \
+         patch.object(pipeline, "record_observed_universe_snapshot") as save, \
+         patch.object(pipeline, "load_model", return_value=None):
+        out = pipeline.run_scan(10, "q")
+
+    save.assert_not_called()
+    assert out["universe_error"] == "provider unavailable"
+    assert out["universe_snapshot"] is None

@@ -60,3 +60,9 @@ def test_latest_opportunities_clamps_limit():
     with patch.object(storage, "fetch_all", return_value=[]) as fetch:
         storage.latest_opportunities(100000)
     assert fetch.call_args.args[1] == (500,)
+
+
+
+def test_table_registry_includes_universe_snapshot_tables():
+    assert "universe_snapshots" in storage.TABLES
+    assert "universe_snapshot_symbols" in storage.TABLES

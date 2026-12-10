@@ -127,6 +127,18 @@ def page_scan():
         st.info(f"{len(result['skipped'])} symbols were attempted but did not produce an analysis (for example, insufficient history).")
     if result["universe_error"]:
         st.error("Universe discovery failed: " + result["universe_error"])
+    if result.get("universe_snapshot"):
+        snapshot = result["universe_snapshot"]
+        st.caption(
+            f"Observed universe snapshot #{snapshot['id']}: "
+            f"{snapshot['symbol_count']} eligible symbols on {snapshot['as_of_date']} "
+            f"(source: {snapshot['source']})."
+        )
+    elif result.get("universe_snapshot_error"):
+        st.warning(
+            "The scan continued, but its observed ticker-universe snapshot could not be saved: "
+            + result["universe_snapshot_error"]
+        )
     if result["failed"]:
         st.warning("Could not analyse: " + ", ".join(result["failed"][:30]) + " (details in logs/app.log)")
     if result["results"]:

@@ -26,3 +26,14 @@ def test_applied_migration_checksum_mismatch_fails_closed(tmp_path):
         assert "new numbered migration" in str(exc)
     else:
         raise AssertionError("expected migration checksum mismatch to fail")
+
+
+
+def test_universe_snapshot_migration_creates_metadata_and_member_tables():
+    text = (config.MIGRATIONS_DIR / "004_universe_snapshots.sql").read_text(encoding="utf-8")
+    statements = migrations.split_statements(text)
+    assert any("CREATE TABLE IF NOT EXISTS universe_snapshots" in s for s in statements)
+    assert any("CREATE TABLE IF NOT EXISTS universe_snapshot_symbols" in s for s in statements)
+    assert "symbols_sha256" in text
+    assert "retrieved_at" in text
+    assert "fk_universe_symbol_snapshot" in text

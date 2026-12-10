@@ -11,6 +11,7 @@ from .analyzer import analyze_ticker
 from .model import load_model
 from .config import NEWS_QUERY
 from .validation import clamp_int, clean_news_query
+from .universe import record_observed_universe_snapshot
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,16 @@ def run_scan(max_stocks=100, news_query=None, progress=None):
         universe = []
         universe_error = str(exc)
 
+    universe_snapshot = None
+    universe_snapshot_error = None
+    if universe and universe_error is None:
+        try:
+            universe_snapshot = record_observed_universe_snapshot(universe)
+        except Exception as exc:
+            # Snapshot persistence is useful audit evidence, but must not block a scan.
+            universe_snapshot_error = str(exc)
+            log.warning("Could not persist observed ticker-universe snapshot: %s", exc)
+
     mentioned = [
         ticker
         for item in news
@@ -121,6 +132,8 @@ def run_scan(max_stocks=100, news_query=None, progress=None):
         "universe_count": len(universe),
         "eligible_universe_count": len(common_stock_symbols(universe)),
         "universe_error": universe_error,
+        "universe_snapshot": universe_snapshot,
+        "universe_snapshot_error": universe_snapshot_error,
         "queued": len(to_scan),
         "attempted": attempted,
         "scanned": attempted,

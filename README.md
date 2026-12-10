@@ -85,6 +85,13 @@ The app and database are fully local and nothing is hosted remotely, but the mar
 - Prediction evidence records the provider, requested history period, retrieval timestamp, symbol, history date range, and whether adjusted-close data was present. The prices table also stores its source and retrieval timestamp.
 - SEC EDGAR requests require an operator-configured application identity and real contact email. SEC filing lookup is skipped with a clear warning when this is not configured.
 
+## Observed ticker-universe history
+
+- Each successful market scan stores an immutable snapshot of the eligible common-stock universe returned by the configured Nasdaq screener source.
+- A snapshot records its as-of date, UTC retrieval timestamp, source label, eligibility-filter version, symbol count, and a SHA-256 fingerprint of the sorted symbols. Repeating identical content for the same date/source/filter is idempotent; changed content creates a separate observation.
+- Snapshot comparisons report additions and removals only between two snapshots that were actually collected.
+- **Important:** collection begins when this feature is deployed. These observations do not reconstruct past constituents, delisted companies, mergers, or historical exchange membership. A genuinely survivorship-bias-aware historical backtest still requires a licensed point-in-time universe source.
+
 ## Remaining limitations
 
 - yfinance is not an exchange-direct feed; replace it with a licensed feed before any real-money use.

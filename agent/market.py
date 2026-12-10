@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 
 from .config import DATA_MAX_AGE_DAYS, PROVIDER_RETRY_ATTEMPTS, PROVIDER_RETRY_BASE_DELAY
-from .reliability import retry_call
+from .reliability import retry_call, is_retryable_provider_error
 from .storage import save_prices
 
 log = logging.getLogger(__name__)
@@ -34,6 +35,9 @@ def validate_price_frame(frame):
     for column in numeric:
         clean[column] = pd.to_numeric(clean[column], errors="coerce")
     clean = clean.dropna(subset=required)
+    finite = pd.Series(
+        np.isfinite(clean[required].to_numpy(dtype=float)).all(axis=1), index=clean.index
+    )
     positive = (clean[["Open", "High", "Low", "Close"]] > 0).all(axis=1)
     valid_volume = clean["Volume"] >= 0
     valid_range = (
@@ -41,9 +45,10 @@ def validate_price_frame(frame):
         & (clean["High"] >= clean[["Open", "Close"]].max(axis=1))
         & (clean["Low"] <= clean[["Open", "Close"]].min(axis=1))
     )
-    valid = positive & valid_volume & valid_range
+    valid = finite & positive & valid_volume & valid_range
     if "Adj Close" in clean.columns:
-        valid &= clean["Adj Close"].isna() | (clean["Adj Close"] > 0)
+        adjusted = clean["Adj Close"]
+        valid &= adjusted.isna() | (np.isfinite(adjusted) & (adjusted > 0))
     rejected = int((~valid).sum())
     if rejected:
         log.warning("Discarding %d invalid market-data rows", rejected)
@@ -84,7 +89,9 @@ def download_history(ticker, period="3y"):
         fetch,
         attempts=PROVIDER_RETRY_ATTEMPTS,
         base_delay=PROVIDER_RETRY_BASE_DELAY,
-        should_retry=lambda exc: isinstance(exc, Exception),
+        should_retry=lambda exc: is_retryable_provider_error(
+            exc, additional_exceptions=(TimeoutError, ConnectionError, YFRateLimitError)
+        ),
     )
     clean = validate_price_frame(raw)
     validate_freshness(clean)

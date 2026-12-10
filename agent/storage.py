@@ -255,7 +255,7 @@ def record_universe_snapshot(as_of_date, symbols, source, filter_version):
             (as_of_date, retrieved, source, filter_version, len(normalized), digest),
         )
         row = con.execute(
-            "SELECT id FROM universe_snapshots WHERE as_of_date=%s AND source=%s "
+            "SELECT id,retrieved_at FROM universe_snapshots WHERE as_of_date=%s AND source=%s "
             "AND filter_version=%s AND symbols_sha256=%s",
             (as_of_date, source, filter_version, digest),
         ).fetchone()
@@ -270,7 +270,8 @@ def record_universe_snapshot(as_of_date, symbols, source, filter_version):
     return {
         "id": snapshot_id,
         "as_of_date": as_of_date.isoformat(),
-        "retrieved_at": retrieved.isoformat(),
+        "retrieved_at": row["retrieved_at"].isoformat()
+        if hasattr(row["retrieved_at"], "isoformat") else str(row["retrieved_at"]),
         "source": source,
         "filter_version": filter_version,
         "symbol_count": len(normalized),

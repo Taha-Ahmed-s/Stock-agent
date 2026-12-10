@@ -3,6 +3,7 @@ from datetime import date
 from unittest.mock import patch
 
 import pandas as pd
+import pytest
 
 from agent import performance, storage
 
@@ -34,10 +35,10 @@ def test_evaluate_one_calculates_five_shared_session_excess_return():
     assert result["status"] == "matured"
     assert result["entry_date"] == date(2026, 1, 2)
     assert result["exit_date"] == dates[5].date()
-    assert result["stock_return"] == 0.10
-    assert result["benchmark_return"] == 0.03
-    assert round(result["excess_return"], 8) == 0.07
-    assert round(result["cost_adjusted_return"], 8) == 0.098
+    assert result["stock_return"] == pytest.approx(0.10)
+    assert result["benchmark_return"] == pytest.approx(0.03)
+    assert result["excess_return"] == pytest.approx(0.07)
+    assert result["cost_adjusted_return"] == pytest.approx(0.098)
 
 
 def test_evaluate_one_waits_until_five_future_sessions_exist():

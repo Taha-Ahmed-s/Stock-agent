@@ -133,3 +133,27 @@ def test_observed_snapshot_applies_common_stock_filter_and_labels_source():
 def test_observed_snapshot_does_not_turn_empty_or_unavailable_universe_into_membership():
     with pytest.raises(ValueError, match="empty or unavailable"):
         universe.record_observed_universe_snapshot([])
+
+
+
+def test_snapshot_comparison_rejects_different_sources_or_filter_versions():
+    older = {
+        "id": 1, "as_of_date": "2026-12-01", "retrieved_at": "2026-12-01 12:00:00",
+        "source": "Nasdaq", "filter_version": "v1",
+    }
+    newer = {
+        "id": 2, "as_of_date": "2026-12-10", "retrieved_at": "2026-12-10 12:00:00",
+        "source": "Other provider", "filter_version": "v1",
+    }
+    with patch.object(storage, "fetch_all", side_effect=[[older], [newer]]):
+        with pytest.raises(ValueError, match="same source and eligibility-filter"):
+            storage.compare_universe_snapshots(1, 2)
+
+
+def test_universe_snapshot_symbols_returns_sorted_stored_membership():
+    with patch.object(
+        storage, "fetch_all",
+        return_value=[{"ticker": "AAPL"}, {"ticker": "MSFT"}],
+    ) as fetch:
+        assert storage.universe_snapshot_symbols(17) == ["AAPL", "MSFT"]
+    assert fetch.call_args.args[1] == (17,)

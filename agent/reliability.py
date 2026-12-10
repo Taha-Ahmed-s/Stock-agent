@@ -1,4 +1,4 @@
-"Small, explicit reliability helpers for external data providers."
+"""Small, explicit reliability helpers for external data providers."""
 import logging
 import random
 import time

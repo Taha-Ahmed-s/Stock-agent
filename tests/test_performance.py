@@ -52,12 +52,15 @@ def test_evaluate_one_waits_until_five_sessions_after_next_session_entry():
 
 
 def test_evaluate_one_keeps_missing_stock_entry_date_pending_for_retry():
-    dates = pd.bdate_range("2026-01-05", periods=7)
-    stock = prices(dates, [100, 101, 102, 103, 104, 105, 106])
+    dates = pd.bdate_range("2026-01-02", periods=7)
+    # The stock provider has only the signal-day bar; benchmark history exists,
+    # but no shared post-signal session is available yet.
+    stock = prices([dates[0]], [100])
     benchmark = pd.Series([100] * 7, index=[stamp.date() for stamp in dates])
     result = performance._evaluate_one(opportunity(), stock, benchmark)
     assert result["status"] == "pending"
     assert "No shared session" in result["reason"]
+
 
 
 def test_evaluate_one_marks_malformed_evidence_unavailable():

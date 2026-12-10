@@ -139,3 +139,91 @@ def test_google_news_fetch_retries_and_records_discovery(monkeypatch):
     assert len(results) == 1
     assert results[0]["tickers"] == ["NVDA"]
     save.assert_called_once()
+
+
+def test_retry_call_custom_predicate_does_not_retry_http_404():
+    response = requests.Response()
+    response.status_code = 404
+    error = requests.HTTPError("not found", response=response)
+    calls = []
+
+    def operation():
+        calls.append(1)
+        raise error
+
+    from agent.reliability import is_retryable_provider_error
+
+    with pytest.raises(requests.HTTPError):
+        retry_call(
+            operation,
+            attempts=4,
+            should_retry=lambda exc: is_retryable_provider_error(
+                exc, additional_exceptions=(ValueError,)
+            ),
+            sleep=lambda _: None,
+        )
+    assert len(calls) == 1
+
+
+def test_price_validation_rejects_infinite_ohlcv_values():
+    from agent.market import validate_price_frame
+
+    frame = pd.DataFrame(
+        {
+            "Open": [10.0, float("inf")],
+            "High": [11.0, float("inf")],
+            "Low": [9.0, 9.0],
+            "Close": [10.5, 10.5],
+            "Adj Close": [10.5, 10.5],
+            "Volume": [1000.0, 1000.0],
+        },
+        index=pd.to_datetime(["2026-12-09", "2026-12-10"]),
+    )
+    clean = validate_price_frame(frame)
+    assert len(clean) == 1
+    assert clean.index[0] == pd.Timestamp("2026-12-09")
+
+
+def test_price_validation_rejects_infinite_adjusted_close_but_keeps_missing_fallback():
+    from agent.market import validate_price_frame
+
+    frame = pd.DataFrame(
+        {
+            "Open": [10.0, 10.0],
+            "High": [11.0, 11.0],
+            "Low": [9.0, 9.0],
+            "Close": [10.5, 10.5],
+            "Adj Close": [float("inf"), float("nan")],
+            "Volume": [1000.0, 1000.0],
+        },
+        index=pd.to_datetime(["2026-12-09", "2026-12-10"]),
+    )
+    clean = validate_price_frame(frame)
+    assert len(clean) == 1
+    assert clean.loc[pd.Timestamp("2026-12-10"), "Adj Close"] == 10.5
+
+
+def test_empty_exchange_response_is_allowed_when_other_exchanges_have_symbols(monkeypatch):
+    responses = {
+        "nasdaq": {"data": {"table": {"rows": [{"symbol": "AAPL"}]}}},
+        "nyse": {"data": {"table": {"rows": []}}},
+        "amex": {"data": {"table": {"rows": [{"symbol": "SPY"}]}}},
+    }
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    def get(url, **kwargs):
+        exchange = url.split("exchange=")[1]
+        return FakeResponse(responses[exchange])
+
+    monkeypatch.setattr(discovery.requests, "get", get)
+    monkeypatch.setattr(discovery.time, "sleep", lambda _: None)
+    assert discovery.get_us_tickers() == ["AAPL", "SPY"]

@@ -8,7 +8,7 @@ from .db import connect, fetch_all
 
 log = logging.getLogger(__name__)
 
-TABLES = ("raw_documents", "prices", "opportunities", "model_runs", "performance_outcomes")
+TABLES = ("raw_documents", "prices", "opportunities", "model_runs", "performance_outcomes", "universe_snapshots", "universe_snapshot_symbols")
 
 _DOC_SQL = ("INSERT INTO raw_documents "
             "(source,url,url_sha256,published_at,retrieved_at,title,body,body_sha256,verification_status) "
@@ -211,4 +211,119 @@ def performance_outcome_counts():
     rows = fetch_all(sql)
     return rows[0] if rows else {
         "predictions": 0, "matured": 0, "unavailable": 0, "pending": 0
+    }
+
+
+def record_universe_snapshot(as_of_date, symbols, source, filter_version):
+    """Persist an immutable, content-addressed observation of an eligible ticker universe.
+
+    Repeating the same date/source/filter/content is idempotent. A different
+    constituent set on the same date creates a separate snapshot rather than
+    overwriting evidence.
+    """
+    import re
+    from datetime import date
+
+    if isinstance(as_of_date, datetime):
+        raise ValueError("as_of_date must be a date, not a datetime.")
+    if isinstance(as_of_date, str):
+        try:
+            as_of_date = date.fromisoformat(as_of_date)
+        except ValueError as exc:
+            raise ValueError("as_of_date must use YYYY-MM-DD format.") from exc
+    if not isinstance(as_of_date, date):
+        raise ValueError("as_of_date must be a date or YYYY-MM-DD string.")
+    source = str(source or "").strip()
+    filter_version = str(filter_version or "").strip()
+    if not source or len(source) > 128:
+        raise ValueError("source must contain 1-128 characters.")
+    if not filter_version or len(filter_version) > 64:
+        raise ValueError("filter_version must contain 1-64 characters.")
+
+    normalized = sorted({str(symbol).strip().upper() for symbol in (symbols or [])})
+    if not normalized:
+        raise ValueError("An empty universe cannot be recorded as a successful snapshot.")
+    if any(not re.fullmatch(r"[A-Z]{1,5}", symbol) for symbol in normalized):
+        raise ValueError("Snapshot symbols must be eligible 1-5 letter common-stock tickers.")
+    digest = sha256_text("\n".join(normalized))
+    retrieved = utcnow()
+    with connect() as con:
+        con.execute(
+            "INSERT INTO universe_snapshots "
+            "(as_of_date,retrieved_at,source,filter_version,symbol_count,symbols_sha256) "
+            "VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE id=id",
+            (as_of_date, retrieved, source, filter_version, len(normalized), digest),
+        )
+        row = con.execute(
+            "SELECT id FROM universe_snapshots WHERE as_of_date=%s AND source=%s "
+            "AND filter_version=%s AND symbols_sha256=%s",
+            (as_of_date, source, filter_version, digest),
+        ).fetchone()
+        if not row:
+            raise RuntimeError("Could not retrieve the persisted universe snapshot.")
+        snapshot_id = int(row["id"])
+        con.executemany(
+            "INSERT INTO universe_snapshot_symbols (snapshot_id,ticker) VALUES (%s,%s) "
+            "ON DUPLICATE KEY UPDATE ticker=ticker",
+            [(snapshot_id, ticker) for ticker in normalized],
+        )
+    return {
+        "id": snapshot_id,
+        "as_of_date": as_of_date.isoformat(),
+        "retrieved_at": retrieved.isoformat(),
+        "source": source,
+        "filter_version": filter_version,
+        "symbol_count": len(normalized),
+        "symbols_sha256": digest,
+    }
+
+
+def list_universe_snapshots(limit=50):
+    """List actual observed snapshots, newest first."""
+    safe_limit = max(1, min(int(limit), 500))
+    return fetch_all(
+        "SELECT id,as_of_date,retrieved_at,source,filter_version,symbol_count,symbols_sha256 "
+        "FROM universe_snapshots ORDER BY as_of_date DESC,retrieved_at DESC,id DESC LIMIT %s",
+        (safe_limit,),
+    )
+
+
+def compare_universe_snapshots(older_snapshot_id, newer_snapshot_id):
+    """Compare two recorded snapshots; never infer membership for unobserved dates."""
+    older_rows = fetch_all(
+        "SELECT id,as_of_date,retrieved_at,source,filter_version,symbol_count "
+        "FROM universe_snapshots WHERE id=%s",
+        (int(older_snapshot_id),),
+    )
+    newer_rows = fetch_all(
+        "SELECT id,as_of_date,retrieved_at,source,filter_version,symbol_count "
+        "FROM universe_snapshots WHERE id=%s",
+        (int(newer_snapshot_id),),
+    )
+    if not older_rows or not newer_rows:
+        raise ValueError("Both snapshot IDs must refer to recorded universe snapshots.")
+    older, newer = older_rows[0], newer_rows[0]
+    older_time = (str(older["as_of_date"]), str(older["retrieved_at"]), int(older["id"]))
+    newer_time = (str(newer["as_of_date"]), str(newer["retrieved_at"]), int(newer["id"]))
+    if older_time > newer_time:
+        raise ValueError("The older snapshot must not be later than the newer snapshot.")
+    older_symbols = {
+        row["ticker"] for row in fetch_all(
+            "SELECT ticker FROM universe_snapshot_symbols WHERE snapshot_id=%s ORDER BY ticker",
+            (int(older_snapshot_id),),
+        )
+    }
+    newer_symbols = {
+        row["ticker"] for row in fetch_all(
+            "SELECT ticker FROM universe_snapshot_symbols WHERE snapshot_id=%s ORDER BY ticker",
+            (int(newer_snapshot_id),),
+        )
+    }
+    return {
+        "older_snapshot": older,
+        "newer_snapshot": newer,
+        "added": sorted(newer_symbols - older_symbols),
+        "removed": sorted(older_symbols - newer_symbols),
+        "unchanged_count": len(older_symbols & newer_symbols),
+        "comparison_scope": "observed snapshots only; not historical point-in-time membership",
     }

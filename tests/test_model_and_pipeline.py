@@ -97,3 +97,66 @@ def test_train_model_rejects_non_binary_targets():
     data.iloc[0,data.columns.get_loc("target")]=2
     with pytest.raises(ValueError, match="binary values"):
         model.train_model(data)
+
+
+from datetime import date
+
+
+def test_scan_selection_filters_symbols_and_rotates_deterministically():
+    universe = ["AAPL", "BRK-B", "XYZ-U", "MSFT", "NVDA", "ABC-P", "GOOG"]
+    first = pipeline.select_scan_universe(
+        universe, ["NVDA", "BRK-B", "NVDA"], 4, date(2026, 1, 5)
+    )
+    repeated = pipeline.select_scan_universe(
+        universe, ["NVDA", "BRK-B", "NVDA"], 4, date(2026, 1, 5)
+    )
+    next_day = pipeline.select_scan_universe(
+        universe, ["NVDA", "BRK-B", "NVDA"], 4, date(2026, 1, 6)
+    )
+    assert first == repeated
+    assert first[0] == "NVDA"
+    assert set(first).issubset({"AAPL", "MSFT", "NVDA", "GOOG"})
+    assert len(first) == 4
+    assert first != next_day
+
+
+def test_scan_ranking_prioritizes_decision_then_probability_then_risk():
+    rows = [
+        {"ticker": "AAA", "decision": "WATCHLIST", "probability": 0.99, "risk_score": 1},
+        {"ticker": "BBB", "decision": "RESEARCH_CANDIDATE", "probability": 0.72, "risk_score": 30},
+        {"ticker": "CCC", "decision": "RESEARCH_CANDIDATE", "probability": 0.72, "risk_score": 10},
+        {"ticker": "DDD", "decision": "REJECT", "probability": 0.99, "risk_score": 0},
+    ]
+    assert [row["ticker"] for row in sorted(rows, key=pipeline._result_sort_key)] == [
+        "CCC", "BBB", "AAA", "DDD"
+    ]
+
+
+def test_run_scan_excludes_non_common_share_classes():
+    news = [{
+        "title": "stocks", "url": "u", "published": "", "text": "",
+        "tickers": ["AAPL", "XYZ-U", "ABC-P"],
+    }]
+    with patch.object(pipeline, "fetch_google_news", return_value=news), \
+         patch.object(
+             pipeline, "get_us_tickers",
+             return_value=["AAPL", "MSFT", "XYZ-U", "ABC-P"],
+         ), \
+         patch.object(pipeline, "load_model", return_value={"model": 1}), \
+         patch.object(
+             pipeline, "analyze_ticker",
+             side_effect=lambda ticker, bundle: {
+                 "ticker": ticker, "probability": 0.6, "risk_score": 10,
+                 "decision": "WATCHLIST",
+             },
+         ), \
+         patch.object(pipeline, "get_recent_filings_for", return_value=[]):
+        out = pipeline.run_scan(10, "q")
+    assert out["queued"] == 2
+    assert {row["ticker"] for row in out["results"]} == {"AAPL", "MSFT"}
+    assert out["eligible_universe_count"] == 2
+
+
+def test_training_rejects_universe_without_eligible_common_stocks():
+    with pytest.raises(ValueError, match="No eligible common-stock symbols"):
+        analyzer.train_from_tickers(["BRK-B", "XYZ-U", "ABC-P"])

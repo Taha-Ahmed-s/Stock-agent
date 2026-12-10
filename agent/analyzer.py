@@ -1,42 +1,61 @@
 import logging
 import random
+
 import numpy as np
 import pandas as pd
-from .market import download_history,calculate_features,make_training_data
-from .model import load_model,train_model,predict
-from .storage import record_opportunity,latest_opportunities,utcnow
+
+from .market import download_history, calculate_features, make_training_data
+from .model import load_model, train_model, predict
+from .storage import record_opportunity, latest_opportunities, utcnow
 from .discovery import common_stock_symbols
-from .config import ROUND_TRIP_COST,HORIZON_DAYS,TRAIN_SEED
+from .config import ROUND_TRIP_COST, HORIZON_DAYS, TRAIN_SEED
 
 log = logging.getLogger(__name__)
-__all__ = ["train_from_tickers","analyze_ticker","latest_opportunities"]
+__all__ = ["train_from_tickers", "analyze_ticker", "latest_opportunities"]
 
-def train_from_tickers(tickers,max_tickers=80,progress=None):
-    """Train on a seeded random sample of plain common-stock symbols."""
-    pool = common_stock_symbols(tickers) or list(tickers)
-    sample = random.Random(TRAIN_SEED).sample(pool,min(max_tickers,len(pool)))
-    datasets,failed = [],0
-    for i,ticker in enumerate(sample):
+
+def train_from_tickers(tickers, max_tickers=80, progress=None):
+    """Train on a seeded random sample of eligible common-stock symbols."""
+    pool = common_stock_symbols(tickers)
+    if not pool:
+        raise ValueError(
+            "No eligible common-stock symbols were supplied for training."
+        )
+    sample = random.Random(TRAIN_SEED).sample(
+        pool, min(max_tickers, len(pool))
+    )
+    datasets, failed = [], 0
+    for i, ticker in enumerate(sample):
         if progress:
-            progress(i,len(sample),ticker)
+            progress(i, len(sample), ticker)
         try:
-            history = download_history(ticker,"5y")
-            if len(history)<260:
+            history = download_history(ticker, "5y")
+            if len(history) < 260:
                 failed += 1
                 continue
-            datasets.append(make_training_data(history,ROUND_TRIP_COST,HORIZON_DAYS))
+            datasets.append(
+                make_training_data(history, ROUND_TRIP_COST, HORIZON_DAYS)
+            )
         except Exception as exc:
             failed += 1
-            log.warning("Training download failed for %s: %s",ticker,exc)
+            log.warning("Training download failed for %s: %s", ticker, exc)
     if not datasets:
-        raise RuntimeError("No historical price datasets downloaded. Check your internet connection; see logs/app.log.")
+        raise RuntimeError(
+            "No historical price datasets downloaded. Check your internet connection; "
+            "see logs/app.log."
+        )
     combined = pd.concat(datasets).sort_index()
-    extra = {"tickers_requested":len(sample),"tickers_used":len(datasets),"tickers_failed":failed}
-    return train_model(combined,extra)
+    extra = {
+        "tickers_requested": len(sample),
+        "tickers_used": len(datasets),
+        "tickers_failed": failed,
+    }
+    return train_model(combined, extra)
 
-def analyze_ticker(ticker,bundle=None):
-    history = download_history(ticker,"2y")
-    if len(history)<220:
+
+def analyze_ticker(ticker, bundle=None):
+    history = download_history(ticker, "2y")
+    if len(history) < 220:
         return None
     features = calculate_features(history).dropna()
     if features.empty:
@@ -45,15 +64,20 @@ def analyze_ticker(ticker,bundle=None):
     bundle = bundle or load_model()
     if bundle is None:
         return None
-    probability = predict(bundle,latest.to_dict())
+    probability = predict(bundle, latest.to_dict())
     volatility = float(latest["volatility20"])
     volume_ratio = float(latest["volume_ratio20"])
-    risk = min(100.0,max(0.0,volatility*100+max(0,1-volume_ratio)*15))
-    expected_proxy = float(latest["ret5"]*0.25 +
-                           (probability-0.5)*volatility*np.sqrt(5/252))
-    if probability>=0.70 and expected_proxy>ROUND_TRIP_COST and risk<65:
+    risk = min(
+        100.0,
+        max(0.0, volatility * 100 + max(0, 1 - volume_ratio) * 15),
+    )
+    expected_proxy = float(
+        latest["ret5"] * 0.25
+        + (probability - 0.5) * volatility * np.sqrt(5 / 252)
+    )
+    if probability >= 0.70 and expected_proxy > ROUND_TRIP_COST and risk < 65:
         decision = "RESEARCH_CANDIDATE"
-    elif probability>=0.55:
+    elif probability >= 0.55:
         decision = "WATCHLIST"
     else:
         decision = "REJECT"
@@ -61,19 +85,39 @@ def analyze_ticker(ticker,bundle=None):
         f"Estimated probability of a positive five-session return after assumed "
         f"{ROUND_TRIP_COST:.2%} round-trip costs: {probability:.1%}. "
         f"RSI={latest['rsi14']:.1f}; annualized 20-day volatility={volatility:.1%}; "
-        f"volume ratio={volume_ratio:.2f}. This is a model screening estimate, not a guarantee."
+        f"volume ratio={volume_ratio:.2f}. This is a model screening estimate, "
+        f"not a guarantee."
     )
     evidence = {
-        "price_provider":"Yahoo Finance via yfinance; not an exchange-direct feed",
-        "last_price_date":str(history.index[-1].date()),
-        "history_rows":int(len(history)),
-        "latest_close":float(latest["close"]),
-        "features":{k:(None if not np.isfinite(v) else float(v)) for k,v in latest.to_dict().items()},
-        "model_metrics":bundle.get("metrics",{}),
-        "assumed_round_trip_cost":ROUND_TRIP_COST,
-        "horizon_sessions":HORIZON_DAYS
+        "price_provider": "Yahoo Finance via yfinance; not an exchange-direct feed",
+        "last_price_date": str(history.index[-1].date()),
+        "history_rows": int(len(history)),
+        "latest_close": float(latest["close"]),
+        "features": {
+            key: (None if not np.isfinite(value) else float(value))
+            for key, value in latest.to_dict().items()
+        },
+        "model_metrics": bundle.get("metrics", {}),
+        "assumed_round_trip_cost": ROUND_TRIP_COST,
+        "horizon_sessions": HORIZON_DAYS,
     }
     asof = utcnow()
-    record_opportunity(ticker,asof,probability,expected_proxy,risk,decision,explanation,evidence)
-    return {"ticker":ticker,"probability":probability,"expected_return_proxy":expected_proxy,
-            "risk_score":risk,"decision":decision,"explanation":explanation,"evidence":evidence}
+    record_opportunity(
+        ticker,
+        asof,
+        probability,
+        expected_proxy,
+        risk,
+        decision,
+        explanation,
+        evidence,
+    )
+    return {
+        "ticker": ticker,
+        "probability": probability,
+        "expected_return_proxy": expected_proxy,
+        "risk_score": risk,
+        "decision": decision,
+        "explanation": explanation,
+        "evidence": evidence,
+    }

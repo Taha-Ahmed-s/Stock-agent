@@ -8,7 +8,7 @@ from urllib.parse import quote_plus
 from .config import (
     SEC_USER_AGENT, NEWS_QUERY, PROVIDER_RETRY_ATTEMPTS, PROVIDER_RETRY_BASE_DELAY,
 )
-from .reliability import retry_call
+from .reliability import retry_call, is_retryable_provider_error
 from .storage import save_documents
 
 log = logging.getLogger(__name__)
@@ -42,17 +42,19 @@ def get_us_tickers(limit=5000):
             response = requests.get(url, headers=headers, timeout=25)
             response.raise_for_status()
             payload = response.json()
-            rows = payload.get("data", {}).get("table", {}).get("rows", []) or []
-            if not rows:
-                raise RuntimeError(f"Nasdaq screener returned no rows for {exchange}.")
-            return rows
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+                raise RuntimeError(f"Nasdaq screener returned an unexpected response for {exchange}.")
+            table = payload["data"].get("table") or {}
+            if not isinstance(table, dict):
+                raise RuntimeError(f"Nasdaq screener returned an invalid table for {exchange}.")
+            return table.get("rows", []) or []
 
         rows = retry_call(
             fetch_exchange,
             attempts=PROVIDER_RETRY_ATTEMPTS,
             base_delay=PROVIDER_RETRY_BASE_DELAY,
-            should_retry=lambda exc: isinstance(
-                exc, (requests.RequestException, ValueError, RuntimeError)
+            should_retry=lambda exc: is_retryable_provider_error(
+                exc, additional_exceptions=(ValueError,)
             ),
         )
         for row in rows:
@@ -88,8 +90,8 @@ def fetch_google_news(query=None, max_items=80):
         fetch_feed,
         attempts=PROVIDER_RETRY_ATTEMPTS,
         base_delay=PROVIDER_RETRY_BASE_DELAY,
-        should_retry=lambda exc: isinstance(
-            exc, (requests.RequestException, RuntimeError, ValueError)
+        should_retry=lambda exc: is_retryable_provider_error(
+            exc, additional_exceptions=(RuntimeError, ValueError)
         ),
     )
     results, docs = [], []

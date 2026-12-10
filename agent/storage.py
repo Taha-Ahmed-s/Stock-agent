@@ -8,7 +8,15 @@ from .db import connect, fetch_all
 
 log = logging.getLogger(__name__)
 
-TABLES = ("raw_documents", "prices", "opportunities", "model_runs", "performance_outcomes", "universe_snapshots", "universe_snapshot_symbols")
+TABLES = (
+    "raw_documents",
+    "prices",
+    "opportunities",
+    "model_runs",
+    "performance_outcomes",
+    "universe_snapshots",
+    "universe_snapshot_symbols",
+)
 
 _DOC_SQL = ("INSERT INTO raw_documents "
             "(source,url,url_sha256,published_at,retrieved_at,title,body,body_sha256,verification_status) "

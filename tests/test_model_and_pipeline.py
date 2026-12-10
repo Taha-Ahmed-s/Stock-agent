@@ -8,6 +8,19 @@ import pytest
 from agent import model, pipeline, analyzer
 from tests.test_core import sample_prices
 
+@pytest.fixture(autouse=True)
+def avoid_database_for_scan_tests(monkeypatch):
+    monkeypatch.setattr(
+        pipeline,
+        "record_observed_universe_snapshot",
+        lambda symbols: {
+            "id": 1,
+            "as_of_date": "2026-12-10",
+            "symbol_count": len(pipeline.common_stock_symbols(symbols)),
+        },
+    )
+
+
 def synthetic_dataset(n=700):
     rng = np.random.default_rng(1)
     data = pd.DataFrame(rng.normal(size=(n, len(model.FEATURES))), columns=model.FEATURES,

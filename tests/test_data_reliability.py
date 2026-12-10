@@ -73,3 +73,70 @@ def test_sec_lookup_rejects_example_placeholder(monkeypatch):
     monkeypatch.setattr(discovery, "SEC_USER_AGENT", "Stock Agent contact@example.com")
     with pytest.raises(RuntimeError, match="SEC requests are disabled"):
         discovery.build_ticker_cik_map()
+
+
+def test_download_history_retries_and_saves_only_fresh_valid_data(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from agent import market
+
+    today = date.today()
+    index = pd.bdate_range(end=pd.Timestamp(today), periods=3)
+    prices = pd.DataFrame(
+        {
+            "Open": [10.0, 10.2, 10.4],
+            "High": [10.5, 10.7, 10.9],
+            "Low": [9.8, 10.0, 10.2],
+            "Close": [10.2, 10.4, 10.6],
+            "Adj Close": [10.2, 10.4, 10.6],
+            "Volume": [1000, 1100, 1200],
+        },
+        index=index,
+    )
+    calls = []
+
+    def provider(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("temporary provider failure")
+        return prices
+
+    monkeypatch.setattr(market.yf, "download", provider)
+    monkeypatch.setattr(market, "PROVIDER_RETRY_BASE_DELAY", 0)
+    with patch.object(market, "save_prices") as save:
+        result = market.download_history("TEST", period="1mo")
+
+    assert len(calls) == 2
+    assert len(result) == 3
+    save.assert_called_once_with("TEST", result)
+
+
+def test_google_news_fetch_retries_and_records_discovery(monkeypatch):
+    from unittest.mock import patch
+
+    response = requests.Response()
+    response.status_code = 200
+    response._content = (
+        b'<?xml version="1.0"?><rss version="2.0"><channel>'
+        b'<title>News</title><item><title>NVDA reports results</title>'
+        b'<link>https://example.org/story</link><pubDate>Tue, 10 Dec 2026 10:00:00 GMT</pubDate>'
+        b'<description>Company news</description></item></channel></rss>'
+    )
+    calls = []
+
+    def get(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise requests.ConnectionError("temporary RSS outage")
+        return response
+
+    monkeypatch.setattr(discovery.requests, "get", get)
+    monkeypatch.setattr(discovery, "PROVIDER_RETRY_BASE_DELAY", 0)
+    with patch.object(discovery, "save_documents") as save:
+        results = discovery.fetch_google_news("NVDA", max_items=5)
+
+    assert len(calls) == 2
+    assert len(results) == 1
+    assert results[0]["tickers"] == ["NVDA"]
+    save.assert_called_once()

@@ -80,7 +80,7 @@ The app and database are fully local and nothing is hosted remotely, but the mar
 
 ## Market-data reliability safeguards
 
-- Yahoo Finance history downloads and Nasdaq ticker-universe requests use bounded retries for transient failures. Provider failures still surface as failed scans/downloads rather than being silently treated as valid data.
+- Yahoo Finance history downloads and Nasdaq ticker-universe requests use bounded retries for transient failures. Market scans continue without news prioritization when the RSS provider remains unavailable; universe and price failures are surfaced rather than silently treated as valid data.
 - Daily price histories are checked for freshness before being returned to training or analysis. The default seven-calendar-day threshold allows ordinary weekends and a limited holiday gap; operators can adjust it in `.env`.
 - Prediction evidence records the provider, requested history period, retrieval timestamp, symbol, history date range, and whether adjusted-close data was present. The prices table also stores its source and retrieval timestamp.
 - SEC EDGAR requests require an operator-configured application identity and real contact email. SEC filing lookup is skipped with a clear warning when this is not configured.

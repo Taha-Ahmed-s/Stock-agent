@@ -26,35 +26,49 @@ def opportunity():
     }
 
 
-def test_evaluate_one_calculates_five_shared_session_excess_return():
+def test_evaluate_one_enters_next_shared_session_and_exits_five_sessions_later():
     dates = pd.bdate_range("2026-01-02", periods=7)
     stock = prices(dates, [100, 101, 102, 103, 104, 110, 111])
     benchmark = pd.Series([100, 100, 101, 101, 102, 103, 104],
                           index=[stamp.date() for stamp in dates])
     result = performance._evaluate_one(opportunity(), stock, benchmark)
     assert result["status"] == "matured"
-    assert result["entry_date"] == date(2026, 1, 2)
-    assert result["exit_date"] == dates[5].date()
-    assert result["stock_return"] == pytest.approx(0.10)
-    assert result["benchmark_return"] == pytest.approx(0.03)
-    assert result["excess_return"] == pytest.approx(0.07)
-    assert result["cost_adjusted_return"] == pytest.approx(0.098)
+    assert result["entry_date"] == dates[1].date()
+    assert result["exit_date"] == dates[6].date()
+    assert result["entry_price"] == 101
+    assert result["stock_return"] == pytest.approx(111 / 101 - 1)
+    assert result["benchmark_return"] == pytest.approx(104 / 100 - 1)
+    assert result["excess_return"] == pytest.approx(result["stock_return"] - result["benchmark_return"])
+    assert result["cost_adjusted_return"] == pytest.approx(result["stock_return"] - 0.002)
+    assert "next shared trading-session close" in result["entry_rule"]
 
 
-def test_evaluate_one_waits_until_five_future_sessions_exist():
-    dates = pd.bdate_range("2026-01-02", periods=5)
-    stock = prices(dates, [100, 101, 102, 103, 104])
-    benchmark = pd.Series([100, 100, 101, 101, 102],
-                          index=[stamp.date() for stamp in dates])
+def test_evaluate_one_waits_until_five_sessions_after_next_session_entry():
+    dates = pd.bdate_range("2026-01-02", periods=6)
+    stock = prices(dates, [100, 101, 102, 103, 104, 105])
+    benchmark = pd.Series([100] * 6, index=[stamp.date() for stamp in dates])
     result = performance._evaluate_one(opportunity(), stock, benchmark)
     assert result["status"] == "pending"
 
 
-def test_evaluate_one_marks_missing_entry_date_unavailable():
+def test_evaluate_one_keeps_missing_stock_entry_date_pending_for_retry():
     dates = pd.bdate_range("2026-01-05", periods=7)
     stock = prices(dates, [100, 101, 102, 103, 104, 105, 106])
     benchmark = pd.Series([100] * 7, index=[stamp.date() for stamp in dates])
     result = performance._evaluate_one(opportunity(), stock, benchmark)
+    assert result["status"] == "pending"
+    assert "No shared session" in result["reason"]
+
+
+def test_evaluate_one_marks_malformed_evidence_unavailable():
+    row = opportunity()
+    row["evidence_json"] = "{not-json"
+    dates = pd.bdate_range("2026-01-02", periods=7)
+    result = performance._evaluate_one(
+        row,
+        prices(dates, [100] * 7),
+        pd.Series([100] * 7, index=[stamp.date() for stamp in dates]),
+    )
     assert result["status"] == "unavailable"
 
 
@@ -99,11 +113,12 @@ def test_outcome_insert_has_matching_placeholders():
         "stock_return": .05, "benchmark_return": .02, "excess_return": .03,
         "cost_adjusted_return": .048, "cost_adjusted_excess_return": .028,
         "horizon_sessions": 5, "price_source": "fixture",
+        "entry_rule": "next shared trading-session close after signal price date",
     }
     with patch.object(storage, "connect", return_value=conn):
         storage.record_performance_outcome(1, "AAA", pd.Timestamp("2026-01-02"), result)
     sql, params = conn.calls[0]
-    assert sql.count("%s") == len(params) == 20
+    assert sql.count("%s") == len(params) == 21
 
 
 from agent.performance import wilson_interval, get_decision_quality_report

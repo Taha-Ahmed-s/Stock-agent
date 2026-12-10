@@ -117,8 +117,8 @@ def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome)
         "(opportunity_id,ticker,prediction_asof,status,entry_date,exit_date,"
         "entry_price,exit_price,benchmark_ticker,benchmark_entry_price,benchmark_exit_price,"
         "stock_return,benchmark_return,excess_return,cost_adjusted_return,"
-        "cost_adjusted_excess_return,horizon_sessions,price_source,reason,retrieved_at) "
-        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+        "cost_adjusted_excess_return,horizon_sessions,price_source,entry_rule,reason,retrieved_at) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
         "ON DUPLICATE KEY UPDATE opportunity_id=opportunity_id"
     )
     values = (
@@ -130,7 +130,7 @@ def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome)
         outcome.get("benchmark_return"), outcome.get("excess_return"),
         outcome.get("cost_adjusted_return"), outcome.get("cost_adjusted_excess_return"),
         outcome.get("horizon_sessions"), outcome.get("price_source"),
-        outcome.get("reason"), utcnow(),
+        outcome.get("entry_rule"), outcome.get("reason"), utcnow(),
     )
     with connect() as con:
         con.execute(sql, values)

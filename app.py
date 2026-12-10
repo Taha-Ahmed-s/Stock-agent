@@ -120,6 +120,9 @@ def page_scan():
     c[4].metric("Failed", len(result["failed"]))
     if result.get("not_run_reason"):
         st.warning(result["not_run_reason"] + " The scan collected discovery data but did not analyse stock prices.")
+    if result.get("news_error"):
+        st.warning("News discovery is unavailable; the scan continued without news-based prioritization: "
+                   + result["news_error"])
     if result.get("skipped"):
         st.info(f"{len(result['skipped'])} symbols were attempted but did not produce an analysis (for example, insufficient history).")
     if result["universe_error"]:

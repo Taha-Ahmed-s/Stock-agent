@@ -142,7 +142,7 @@ def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome)
         outcome.get("benchmark_return"), outcome.get("excess_return"),
         outcome.get("cost_adjusted_return"), outcome.get("cost_adjusted_excess_return"),
         outcome.get("horizon_sessions"), outcome.get("price_source"),
-        outcome.get("reason"), utcnow(),
+        outcome.get("entry_rule"), outcome.get("reason"), utcnow(),
     )
     with connect() as con:
         con.execute(sql, values)

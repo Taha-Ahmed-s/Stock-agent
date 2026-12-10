@@ -8,7 +8,7 @@ from .db import connect, fetch_all
 
 log = logging.getLogger(__name__)
 
-TABLES = ("raw_documents", "prices", "opportunities", "model_runs")
+TABLES = ("raw_documents", "prices", "opportunities", "model_runs", "performance_outcomes")
 
 _DOC_SQL = ("INSERT INTO raw_documents "
             "(source,url,url_sha256,published_at,retrieved_at,title,body,body_sha256,verification_status) "
@@ -27,20 +27,16 @@ _OPP_SQL = ("INSERT INTO opportunities "
 
 _RUN_SQL = "INSERT INTO model_runs (created_at,status,metrics_json,note) VALUES (%s,%s,%s,%s)"
 
-
 def utcnow():
     """Naive UTC datetime (MySQL DATETIME has no timezone)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
-
 def sha256_text(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
 
 def _doc_row(source, url, published_at, title, body, status, retrieved):
     return (source[:191], url, sha256_text(url), (published_at or "")[:100], retrieved,
             title, body, sha256_text(body), status)
-
 
 def save_documents(rows):
     """rows: iterable of (source, url, published_at, title, body, status)."""
@@ -52,11 +48,9 @@ def save_documents(rows):
         con.executemany(_DOC_SQL, data)
     return len(data)
 
-
 def save_document(source, url, published_at, title, body, status="unverified"):
     save_documents([(source, url, published_at, title, body, status)])
     return sha256_text(body)
-
 
 def _number(value):
     try:
@@ -66,7 +60,6 @@ def _number(value):
         return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
-
 
 def save_prices(ticker, frame, source="Yahoo Finance via yfinance"):
     if frame is None or frame.empty:
@@ -81,26 +74,18 @@ def save_prices(ticker, frame, source="Yahoo Finance via yfinance"):
         con.executemany(_PRICE_SQL, rows)
     return len(rows)
 
-
 def record_opportunity(ticker, asof, probability, expected_return, risk_score,
                        decision, explanation, evidence):
     with connect() as con:
         con.execute(_OPP_SQL, (ticker, asof, probability, expected_return, risk_score,
                                decision, explanation, json.dumps(evidence, default=str)))
 
-
 def record_model_run(status, metrics, note):
     with connect() as con:
         con.execute(_RUN_SQL, (utcnow(), status, json.dumps(metrics), str(note)))
 
-
 def latest_opportunities(limit=100):
-    """Return only each ticker's newest opportunity, then rank those current records.
-
-    The id tie-breaker makes selection deterministic when a ticker has multiple
-    records with the same asof timestamp. The anti-join works on MySQL and
-    supported MariaDB versions without requiring window functions.
-    """
+    """Return only each ticker's newest opportunity, then rank those current records."""
     safe_limit = max(1, min(int(limit), 500))
     sql = (
         "SELECT o.* FROM opportunities AS o "
@@ -114,16 +99,64 @@ def latest_opportunities(limit=100):
     )
     return fetch_all(sql, (safe_limit,))
 
+def pending_opportunities(limit=500):
+    """Return predictions without a recorded terminal forward outcome."""
+    safe_limit = max(1, min(int(limit), 2000))
+    sql = (
+        "SELECT o.id, o.ticker, o.asof, o.decision, o.probability, o.evidence_json "
+        "FROM opportunities AS o LEFT JOIN performance_outcomes AS p "
+        "ON p.opportunity_id = o.id WHERE p.id IS NULL "
+        "ORDER BY o.asof ASC, o.id ASC LIMIT %s"
+    )
+    return fetch_all(sql, (safe_limit,))
+
+def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome):
+    """Insert one terminal outcome for a prediction; unique key makes it idempotent."""
+    sql = (
+        "INSERT INTO performance_outcomes "
+        "(opportunity_id,ticker,prediction_asof,status,entry_date,exit_date,"
+        "entry_price,exit_price,benchmark_ticker,benchmark_entry_price,benchmark_exit_price,"
+        "stock_return,benchmark_return,excess_return,cost_adjusted_return,"
+        "cost_adjusted_excess_return,horizon_sessions,price_source,reason,retrieved_at) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+        "ON DUPLICATE KEY UPDATE opportunity_id=opportunity_id"
+    )
+    values = (
+        opportunity_id, ticker, prediction_asof, outcome.get("status"),
+        outcome.get("entry_date"), outcome.get("exit_date"),
+        outcome.get("entry_price"), outcome.get("exit_price"),
+        outcome.get("benchmark_ticker"), outcome.get("benchmark_entry_price"),
+        outcome.get("benchmark_exit_price"), outcome.get("stock_return"),
+        outcome.get("benchmark_return"), outcome.get("excess_return"),
+        outcome.get("cost_adjusted_return"), outcome.get("cost_adjusted_excess_return"),
+        outcome.get("horizon_sessions"), outcome.get("price_source"),
+        outcome.get("reason"), utcnow(),
+    )
+    with connect() as con:
+        con.execute(sql, values)
+
+def performance_summary():
+    """Summarize matured observations by the decision assigned at prediction time."""
+    sql = (
+        "SELECT o.decision, COUNT(*) AS observations, "
+        "AVG(p.stock_return) AS avg_stock_return, "
+        "AVG(p.benchmark_return) AS avg_benchmark_return, "
+        "AVG(p.excess_return) AS avg_excess_return, "
+        "AVG(p.cost_adjusted_return) AS avg_cost_adjusted_return, "
+        "AVG(p.cost_adjusted_excess_return) AS avg_cost_adjusted_excess_return "
+        "FROM performance_outcomes AS p "
+        "JOIN opportunities AS o ON o.id = p.opportunity_id "
+        "WHERE p.status = 'matured' GROUP BY o.decision ORDER BY o.decision"
+    )
+    return fetch_all(sql)
 
 def table_counts():
     with connect() as con:
         return {t: int(con.execute(f"SELECT COUNT(*) AS n FROM {t}").fetchone()["n"]) for t in TABLES}
 
-
 def recent_documents(limit=100):
     return fetch_all("SELECT source,url,published_at,retrieved_at,title,body_sha256,verification_status "
                      "FROM raw_documents ORDER BY id DESC LIMIT %s", (int(limit),))
-
 
 def recent_model_runs(limit=10):
     return fetch_all("SELECT id,created_at,status,metrics_json FROM model_runs ORDER BY id DESC LIMIT %s",

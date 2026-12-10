@@ -98,7 +98,7 @@ def test_download_history_retries_and_saves_only_fresh_valid_data(monkeypatch):
     def provider(*args, **kwargs):
         calls.append(1)
         if len(calls) == 1:
-            raise RuntimeError("temporary provider failure")
+            raise requests.ConnectionError("temporary provider failure")
         return prices
 
     monkeypatch.setattr(market.yf, "download", provider)

@@ -73,9 +73,25 @@ def common_stock_symbols(symbols):
 def fetch_google_news(query=None, max_items=80):
     query = query or NEWS_QUERY
     url = "https://news.google.com/rss/search?q=" + quote_plus(query) + "&hl=en-US&gl=US&ceid=US:en"
-    feed = feedparser.parse(url)
-    if getattr(feed, "bozo", False) and not feed.entries:
-        log.warning("Google News feed could not be read: %s", getattr(feed, "bozo_exception", "unknown"))
+    def fetch_feed():
+        response = requests.get(url, headers={"User-Agent": "StockOpportunityAgent/1.0"}, timeout=20)
+        response.raise_for_status()
+        feed = feedparser.parse(response.content)
+        if getattr(feed, "bozo", False) and not feed.entries:
+            raise RuntimeError(
+                "Google News RSS response could not be parsed: "
+                + str(getattr(feed, "bozo_exception", "unknown error"))
+            )
+        return feed
+
+    feed = retry_call(
+        fetch_feed,
+        attempts=PROVIDER_RETRY_ATTEMPTS,
+        base_delay=PROVIDER_RETRY_BASE_DELAY,
+        should_retry=lambda exc: isinstance(
+            exc, (requests.RequestException, RuntimeError, ValueError)
+        ),
+    )
     results, docs = [], []
     for entry in feed.entries[:max_items]:
         title = entry.get("title", "")

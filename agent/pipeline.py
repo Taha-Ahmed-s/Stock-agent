@@ -57,7 +57,15 @@ def _result_sort_key(result):
 def run_scan(max_stocks=100, news_query=None, progress=None):
     max_stocks = clamp_int(max_stocks, 1, 500, 100)
     news_query = clean_news_query(news_query, NEWS_QUERY)
-    news = fetch_google_news(news_query)
+    news_error = None
+    try:
+        news = fetch_google_news(news_query)
+    except Exception as exc:
+        # News is a prioritization input, not a prerequisite for a market scan.
+        log.warning("News discovery failed; continuing without news prioritization: %s", exc)
+        news = []
+        news_error = str(exc)
+
     universe_error = None
     try:
         universe = get_us_tickers()
@@ -109,6 +117,7 @@ def run_scan(max_stocks=100, news_query=None, progress=None):
             log.warning("SEC filing lookup failed: %s", exc)
     return {
         "news_count": len(news),
+        "news_error": news_error,
         "universe_count": len(universe),
         "eligible_universe_count": len(common_stock_symbols(universe)),
         "universe_error": universe_error,

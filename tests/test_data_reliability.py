@@ -1,0 +1,141 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+import requests
+
+from agent import discovery
+from agent.market import MarketDataError, validate_freshness
+from agent.reliability import retry_call
+
+
+def test_retry_call_retries_transient_request_error_without_real_sleep():
+    calls = []
+    sleeps = []
+
+    def operation():
+        calls.append(1)
+        if len(calls) == 1:
+            raise requests.ConnectionError("temporary network failure")
+        return "ok"
+
+    result = retry_call(operation, attempts=3, base_delay=0.5, sleep=sleeps.append)
+    assert result == "ok"
+    assert len(calls) == 2
+    assert len(sleeps) == 1
+    assert 0.5 <= sleeps[0] <= 0.6
+
+
+def test_retry_call_does_not_retry_client_error():
+    response = requests.Response()
+    response.status_code = 404
+    error = requests.HTTPError("not found", response=response)
+    calls = []
+
+    def operation():
+        calls.append(1)
+        raise error
+
+    with pytest.raises(requests.HTTPError):
+        retry_call(operation, attempts=4, sleep=lambda _: None)
+    assert len(calls) == 1
+
+
+def test_validate_freshness_accepts_recent_data():
+    frame = pd.DataFrame({"Close": [10.0]}, index=pd.to_datetime(["2026-12-08"]))
+    assert validate_freshness(frame, max_age_days=7, as_of=date(2026, 12, 10)) == date(2026, 12, 8)
+
+
+def test_validate_freshness_rejects_stale_data():
+    frame = pd.DataFrame({"Close": [10.0]}, index=pd.to_datetime(["2026-11-01"]))
+    with pytest.raises(MarketDataError, match="stale"):
+        validate_freshness(frame, max_age_days=7, as_of=date(2026, 12, 10))
+
+
+def test_validate_freshness_rejects_future_dated_data():
+    frame = pd.DataFrame({"Close": [10.0]}, index=pd.to_datetime(["2026-12-11"]))
+    with pytest.raises(MarketDataError, match="future bar"):
+        validate_freshness(frame, max_age_days=7, as_of=date(2026, 12, 10))
+
+
+def test_validate_freshness_rejects_empty_data():
+    with pytest.raises(MarketDataError, match="no usable price rows"):
+        validate_freshness(pd.DataFrame(), max_age_days=7, as_of=date(2026, 12, 10))
+
+
+def test_sec_lookup_fails_closed_without_real_contact_identity(monkeypatch):
+    monkeypatch.setattr(discovery, "SEC_USER_AGENT", "")
+    with pytest.raises(RuntimeError, match="SEC requests are disabled"):
+        discovery.build_ticker_cik_map()
+
+
+def test_sec_lookup_rejects_example_placeholder(monkeypatch):
+    monkeypatch.setattr(discovery, "SEC_USER_AGENT", "Stock Agent contact@example.com")
+    with pytest.raises(RuntimeError, match="SEC requests are disabled"):
+        discovery.build_ticker_cik_map()
+
+
+def test_download_history_retries_and_saves_only_fresh_valid_data(monkeypatch):
+    from unittest.mock import patch
+
+    from agent import market
+
+    today = date.today()
+    index = pd.bdate_range(end=pd.Timestamp(today), periods=3)
+    prices = pd.DataFrame(
+        {
+            "Open": [10.0, 10.2, 10.4],
+            "High": [10.5, 10.7, 10.9],
+            "Low": [9.8, 10.0, 10.2],
+            "Close": [10.2, 10.4, 10.6],
+            "Adj Close": [10.2, 10.4, 10.6],
+            "Volume": [1000, 1100, 1200],
+        },
+        index=index,
+    )
+    calls = []
+
+    def provider(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("temporary provider failure")
+        return prices
+
+    monkeypatch.setattr(market.yf, "download", provider)
+    monkeypatch.setattr(market, "PROVIDER_RETRY_BASE_DELAY", 0)
+    with patch.object(market, "save_prices") as save:
+        result = market.download_history("TEST", period="1mo")
+
+    assert len(calls) == 2
+    assert len(result) == 3
+    save.assert_called_once_with("TEST", result)
+
+
+def test_google_news_fetch_retries_and_records_discovery(monkeypatch):
+    from unittest.mock import patch
+
+    response = requests.Response()
+    response.status_code = 200
+    response._content = (
+        b'<?xml version="1.0"?><rss version="2.0"><channel>'
+        b'<title>News</title><item><title>NVDA reports results</title>'
+        b'<link>https://example.org/story</link><pubDate>Tue, 10 Dec 2026 10:00:00 GMT</pubDate>'
+        b'<description>Company news</description></item></channel></rss>'
+    )
+    calls = []
+
+    def get(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise requests.ConnectionError("temporary RSS outage")
+        return response
+
+    monkeypatch.setattr(discovery.requests, "get", get)
+    monkeypatch.setattr(discovery, "PROVIDER_RETRY_BASE_DELAY", 0)
+    with patch.object(discovery, "save_documents") as save:
+        results = discovery.fetch_google_news("NVDA", max_items=5)
+
+    assert len(calls) == 2
+    assert len(results) == 1
+    assert results[0]["tickers"] == ["NVDA"]
+    save.assert_called_once()

@@ -160,3 +160,16 @@ def test_run_scan_excludes_non_common_share_classes():
 def test_training_rejects_universe_without_eligible_common_stocks():
     with pytest.raises(ValueError, match="No eligible common-stock symbols"):
         analyzer.train_from_tickers(["BRK-B", "XYZ-U", "ABC-P"])
+
+
+def test_run_scan_continues_when_news_provider_is_unavailable():
+    with patch.object(pipeline, "fetch_google_news", side_effect=RuntimeError("RSS unavailable")), \
+         patch.object(pipeline, "get_us_tickers", return_value=["AAPL"]), \
+         patch.object(pipeline, "load_model", return_value=None):
+        out = pipeline.run_scan(10, "q")
+
+    assert out["news_count"] == 0
+    assert out["news_error"] == "RSS unavailable"
+    assert out["universe_count"] == 1
+    assert out["queued"] == 1
+    assert out["model_available"] is False

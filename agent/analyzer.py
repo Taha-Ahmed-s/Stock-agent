@@ -1,5 +1,6 @@
 import logging
 import random
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -90,8 +91,13 @@ def analyze_ticker(ticker, bundle=None):
     )
     evidence = {
         "price_provider": "Yahoo Finance via yfinance; not an exchange-direct feed",
+        "provider_symbol": ticker,
+        "requested_period": "2y",
+        "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
+        "history_start_date": str(history.index[0].date()),
         "last_price_date": str(history.index[-1].date()),
         "history_rows": int(len(history)),
+        "adjusted_close_available": "Adj Close" in history.columns,
         "latest_close": float(latest["close"]),
         "features": {
             key: (None if not np.isfinite(value) else float(value))

@@ -304,6 +304,10 @@ def compare_universe_snapshots(older_snapshot_id, newer_snapshot_id):
     if not older_rows or not newer_rows:
         raise ValueError("Both snapshot IDs must refer to recorded universe snapshots.")
     older, newer = older_rows[0], newer_rows[0]
+    if (older.get("source"), older.get("filter_version")) != (
+        newer.get("source"), newer.get("filter_version")
+    ):
+        raise ValueError("Snapshots must use the same source and eligibility-filter version.")
     older_time = (str(older["as_of_date"]), str(older["retrieved_at"]), int(older["id"]))
     newer_time = (str(newer["as_of_date"]), str(newer["retrieved_at"]), int(newer["id"]))
     if older_time > newer_time:
@@ -328,3 +332,13 @@ def compare_universe_snapshots(older_snapshot_id, newer_snapshot_id):
         "unchanged_count": len(older_symbols & newer_symbols),
         "comparison_scope": "observed snapshots only; not historical point-in-time membership",
     }
+
+
+
+def universe_snapshot_symbols(snapshot_id):
+    """Return the exact sorted ticker membership stored for one observed snapshot."""
+    rows = fetch_all(
+        "SELECT ticker FROM universe_snapshot_symbols WHERE snapshot_id=%s ORDER BY ticker",
+        (int(snapshot_id),),
+    )
+    return [row["ticker"] for row in rows]

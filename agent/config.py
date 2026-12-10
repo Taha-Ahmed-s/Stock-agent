@@ -30,7 +30,10 @@ DB_USER = os.getenv("DB_USER", "stock_agent")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 
 # --- Research settings ---
-SEC_USER_AGENT = os.getenv("SEC_USER_AGENT", "ResearchAgent contact@example.com")
+SEC_USER_AGENT = os.getenv("SEC_USER_AGENT", "").strip()
+PROVIDER_RETRY_ATTEMPTS = max(1, min(5, _int_env("PROVIDER_RETRY_ATTEMPTS", 3)))
+PROVIDER_RETRY_BASE_DELAY = max(0.0, min(10.0, float(os.getenv("PROVIDER_RETRY_BASE_DELAY", "0.5"))))
+DATA_MAX_AGE_DAYS = max(1, min(30, _int_env("DATA_MAX_AGE_DAYS", 7)))
 NEWS_QUERY = os.getenv("NEWS_QUERY", "US stock market earnings guidance")
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 TRAIN_SEED = _int_env("TRAIN_SEED", 42)

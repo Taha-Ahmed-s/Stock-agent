@@ -34,7 +34,10 @@ Created by `Install.bat`. Never share it. Useful settings:
 - `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`: local MySQL connection. Credentials are read only by the Python server and are never sent to the browser.
 - `APP_PORT`: preferred port (default 8501). If it is busy, the launcher picks the next free port and tells you.
 - `CHROME_APP_MODE`: `true` opens a clean app-style window; `false` opens a normal Chrome tab.
-- `SEC_USER_AGENT`: should contain your real email (SEC fair-access rule).
+- `SEC_USER_AGENT`: required before SEC lookups; set an application name plus a real contact email (SEC fair-access identity). The application refuses to make SEC requests when this is blank or uses an example.com placeholder.
+- `PROVIDER_RETRY_ATTEMPTS`: external-provider retry attempts (default 3, maximum 5).
+- `PROVIDER_RETRY_BASE_DELAY`: initial retry delay in seconds (default 0.5; exponential backoff with jitter).
+- `DATA_MAX_AGE_DAYS`: maximum calendar age of the newest daily price bar (default 7, allowed 1–30). Older or future-dated market histories are rejected rather than used for training or analysis.
 - `XAMPP_DIR`: only needed if XAMPP is not in `C:\xampp`.
 
 ## Database
@@ -75,7 +78,7 @@ The app and database are fully local and nothing is hosted remotely, but the mar
 - Windows restore imports the SQL backup through redirected standard input, avoiding the MySQL client's interactive `source` path parsing for backup filenames containing spaces.
 - The migration runner now fails closed when an already-applied migration checksum changes; schema changes must use a new numbered migration.
 
-## Remaining limitations
+## Market-data reliability safeguards\n\n- Yahoo Finance history downloads and Nasdaq ticker-universe requests use bounded retries for transient failures. Provider failures still surface as failed scans/downloads rather than being silently treated as valid data.\n- Daily price histories are checked for freshness before being returned to training or analysis. The default seven-calendar-day threshold allows ordinary weekends and a limited holiday gap; operators can adjust it in `.env`.\n- Prediction evidence records the provider, requested history period, retrieval timestamp, symbol, history date range, and whether adjusted-close data was present. The prices table also stores its source and retrieval timestamp.\n- SEC EDGAR requests require an operator-configured application identity and real contact email. SEC filing lookup is skipped with a clear warning when this is not configured.\n\n## Remaining limitations
 
 - yfinance is not an exchange-direct feed; replace it with a licensed feed before any real-money use.
 - The model still needs a full purged walk-forward backtest, point-in-time fundamentals/news, survivorship-bias controls, and issuer/entity resolution before its predictions can be treated as decision-grade.

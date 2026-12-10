@@ -76,7 +76,6 @@ def test_sec_lookup_rejects_example_placeholder(monkeypatch):
 
 
 def test_download_history_retries_and_saves_only_fresh_valid_data(monkeypatch):
-    from datetime import timedelta
     from unittest.mock import patch
 
     from agent import market

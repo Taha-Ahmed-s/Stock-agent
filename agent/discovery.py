@@ -5,15 +5,15 @@ import time
 import requests
 import feedparser
 from urllib.parse import quote_plus
-from .config import SEC_USER_AGENT, NEWS_QUERY
+from .config import (
+    SEC_USER_AGENT, NEWS_QUERY, PROVIDER_RETRY_ATTEMPTS, PROVIDER_RETRY_BASE_DELAY,
+)
+from .reliability import retry_call
 from .storage import save_documents
 
 log = logging.getLogger(__name__)
 
-# 1-5 capital letters as a whole word, optionally with a $ cashtag.
 TICKER_RE = re.compile(r"(?<![A-Za-z0-9])(\$)?([A-Z]{1,5})(?![A-Za-z0-9])")
-
-# All-caps words that show up in headlines but are not what the headline is about.
 NOT_TICKERS = {
     "US", "USA", "UK", "EU", "UN", "CEO", "CFO", "COO", "CTO", "FDA", "SEC", "IPO", "ETF", "GDP",
     "FED", "EPS", "CPI", "PPI", "IRS", "DOJ", "FTC", "NYSE", "NASDAQ", "AI", "IT", "OR", "AND",
@@ -23,9 +23,7 @@ NOT_TICKERS = {
 
 
 def extract_tickers(title):
-    """Ticker-like words from a headline. Cashtags ($NVDA) always count; plain all-caps words
-    must be 2+ letters and not a common acronym. Callers should still validate against the
-    ticker universe, because this is only a heuristic."""
+    """Extract likely symbols from headlines; this remains a heuristic."""
     found = set()
     for match in TICKER_RE.finditer(title or ""):
         cashtag, word = match.group(1), match.group(2)
@@ -39,9 +37,24 @@ def get_us_tickers(limit=5000):
     symbols = set()
     for exchange in ("nasdaq", "nyse", "amex"):
         url = f"https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit={limit}&exchange={exchange}"
-        response = requests.get(url, headers=headers, timeout=25)
-        response.raise_for_status()
-        rows = response.json().get("data", {}).get("table", {}).get("rows", []) or []
+
+        def fetch_exchange():
+            response = requests.get(url, headers=headers, timeout=25)
+            response.raise_for_status()
+            payload = response.json()
+            rows = payload.get("data", {}).get("table", {}).get("rows", []) or []
+            if not rows:
+                raise RuntimeError(f"Nasdaq screener returned no rows for {exchange}.")
+            return rows
+
+        rows = retry_call(
+            fetch_exchange,
+            attempts=PROVIDER_RETRY_ATTEMPTS,
+            base_delay=PROVIDER_RETRY_BASE_DELAY,
+            should_retry=lambda exc: isinstance(
+                exc, (requests.RequestException, ValueError, RuntimeError)
+            ),
+        )
         for row in rows:
             symbol = (row.get("symbol") or "").strip().upper()
             if re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
@@ -82,23 +95,58 @@ def fetch_google_news(query=None, max_items=80):
 _CIK_CACHE = None
 
 
+def _validated_sec_user_agent():
+    """Require an operator-supplied SEC identity; never send a placeholder identity."""
+    value = (SEC_USER_AGENT or "").strip()
+    email = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", value, re.IGNORECASE)
+    if not value or not email or "example.com" in value.lower():
+        raise RuntimeError(
+            "SEC requests are disabled. Set SEC_USER_AGENT in .env to an application name "
+            "and a real contact email address before using SEC filing lookup."
+        )
+    return value
+
+
 def build_ticker_cik_map():
-    response = requests.get("https://www.sec.gov/files/company_tickers.json",
-                            headers={"User-Agent": SEC_USER_AGENT}, timeout=20)
-    response.raise_for_status()
-    return {row["ticker"].upper(): row["cik_str"] for row in response.json().values()}
+    headers = {"User-Agent": _validated_sec_user_agent()}
+
+    def fetch():
+        response = requests.get(
+            "https://www.sec.gov/files/company_tickers.json", headers=headers, timeout=20
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not payload:
+            raise RuntimeError("SEC company ticker directory returned no records.")
+        return payload
+
+    payload = retry_call(
+        fetch, attempts=PROVIDER_RETRY_ATTEMPTS, base_delay=PROVIDER_RETRY_BASE_DELAY
+    )
+    return {row["ticker"].upper(): row["cik_str"] for row in payload.values()}
 
 
 def fetch_sec_recent_filings(ticker_to_cik, max_per_company=5):
-    headers = {"User-Agent": SEC_USER_AGENT, "Accept-Encoding": "gzip, deflate"}
+    headers = {"User-Agent": _validated_sec_user_agent(), "Accept-Encoding": "gzip, deflate"}
     wanted = {"8-K", "10-Q", "10-K", "S-1", "6-K"}
     results, docs = [], []
     for ticker, cik in ticker_to_cik.items():
         url = f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json"
         try:
-            response = requests.get(url, headers=headers, timeout=20)
-            response.raise_for_status()
-            recent = response.json().get("filings", {}).get("recent", {})
+            def fetch_company_filings():
+                response = requests.get(url, headers=headers, timeout=20)
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise RuntimeError("SEC submissions response was not a JSON object.")
+                return payload
+
+            payload = retry_call(
+                fetch_company_filings,
+                attempts=PROVIDER_RETRY_ATTEMPTS,
+                base_delay=PROVIDER_RETRY_BASE_DELAY,
+            )
+            recent = payload.get("filings", {}).get("recent", {})
             columns = zip(recent.get("form", []), recent.get("filingDate", []),
                           recent.get("accessionNumber", []), recent.get("primaryDocument", []))
             count = 0
@@ -115,7 +163,7 @@ def fetch_sec_recent_filings(ticker_to_cik, max_per_company=5):
                 if count >= max_per_company:
                     break
             time.sleep(0.12)
-        except requests.RequestException as exc:
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
             log.warning("SEC lookup failed for %s: %s", ticker, exc)
     save_documents(docs)
     return results

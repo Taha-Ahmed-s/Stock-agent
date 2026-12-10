@@ -27,16 +27,20 @@ _OPP_SQL = ("INSERT INTO opportunities "
 
 _RUN_SQL = "INSERT INTO model_runs (created_at,status,metrics_json,note) VALUES (%s,%s,%s,%s)"
 
+
 def utcnow():
     """Naive UTC datetime (MySQL DATETIME has no timezone)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
+
 def sha256_text(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
 
 def _doc_row(source, url, published_at, title, body, status, retrieved):
     return (source[:191], url, sha256_text(url), (published_at or "")[:100], retrieved,
             title, body, sha256_text(body), status)
+
 
 def save_documents(rows):
     """rows: iterable of (source, url, published_at, title, body, status)."""
@@ -48,9 +52,11 @@ def save_documents(rows):
         con.executemany(_DOC_SQL, data)
     return len(data)
 
+
 def save_document(source, url, published_at, title, body, status="unverified"):
     save_documents([(source, url, published_at, title, body, status)])
     return sha256_text(body)
+
 
 def _number(value):
     try:
@@ -60,6 +66,7 @@ def _number(value):
         return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
+
 
 def save_prices(ticker, frame, source="Yahoo Finance via yfinance"):
     if frame is None or frame.empty:
@@ -74,15 +81,18 @@ def save_prices(ticker, frame, source="Yahoo Finance via yfinance"):
         con.executemany(_PRICE_SQL, rows)
     return len(rows)
 
+
 def record_opportunity(ticker, asof, probability, expected_return, risk_score,
                        decision, explanation, evidence):
     with connect() as con:
         con.execute(_OPP_SQL, (ticker, asof, probability, expected_return, risk_score,
                                decision, explanation, json.dumps(evidence, default=str)))
 
+
 def record_model_run(status, metrics, note):
     with connect() as con:
         con.execute(_RUN_SQL, (utcnow(), status, json.dumps(metrics), str(note)))
+
 
 def latest_opportunities(limit=100):
     """Return only each ticker's newest opportunity, then rank those current records."""
@@ -99,6 +109,7 @@ def latest_opportunities(limit=100):
     )
     return fetch_all(sql, (safe_limit,))
 
+
 def pending_opportunities(limit=500):
     """Return predictions without a recorded terminal forward outcome."""
     safe_limit = max(1, min(int(limit), 2000))
@@ -109,6 +120,7 @@ def pending_opportunities(limit=500):
         "ORDER BY o.asof ASC, o.id ASC LIMIT %s"
     )
     return fetch_all(sql, (safe_limit,))
+
 
 def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome):
     """Insert one terminal outcome for a prediction; unique key makes it idempotent."""
@@ -135,28 +147,45 @@ def record_performance_outcome(opportunity_id, ticker, prediction_asof, outcome)
     with connect() as con:
         con.execute(sql, values)
 
+
 def performance_summary():
-    """Summarize matured observations by the decision assigned at prediction time."""
-    sql = (
+    """Summarize matured outcomes by prediction decision and probability bucket."""
+    by_decision = fetch_all(
         "SELECT o.decision, COUNT(*) AS observations, "
+        "AVG(p.cost_adjusted_return > 0) AS win_rate, "
         "AVG(p.stock_return) AS avg_stock_return, "
         "AVG(p.benchmark_return) AS avg_benchmark_return, "
         "AVG(p.excess_return) AS avg_excess_return, "
         "AVG(p.cost_adjusted_return) AS avg_cost_adjusted_return, "
         "AVG(p.cost_adjusted_excess_return) AS avg_cost_adjusted_excess_return "
-        "FROM performance_outcomes AS p "
-        "JOIN opportunities AS o ON o.id = p.opportunity_id "
-        "WHERE p.status = 'matured' GROUP BY o.decision ORDER BY o.decision"
+        "FROM performance_outcomes AS p JOIN opportunities AS o ON o.id=p.opportunity_id "
+        "WHERE p.status='matured' GROUP BY o.decision ORDER BY o.decision"
     )
-    return fetch_all(sql)
+    by_probability = fetch_all(
+        "SELECT CASE WHEN o.probability < 0.50 THEN '<50%' "
+        "WHEN o.probability < 0.55 THEN '50-54.9%' "
+        "WHEN o.probability < 0.60 THEN '55-59.9%' "
+        "WHEN o.probability < 0.70 THEN '60-69.9%' "
+        "ELSE '70%+' END AS probability_bucket, "
+        "COUNT(*) AS observations, AVG(p.cost_adjusted_return > 0) AS win_rate, "
+        "AVG(p.cost_adjusted_return) AS avg_cost_adjusted_return, "
+        "AVG(p.cost_adjusted_excess_return) AS avg_cost_adjusted_excess_return "
+        "FROM performance_outcomes AS p JOIN opportunities AS o ON o.id=p.opportunity_id "
+        "WHERE p.status='matured' GROUP BY probability_bucket "
+        "ORDER BY MIN(o.probability)"
+    )
+    return {"by_decision": by_decision, "by_probability": by_probability}
+
 
 def table_counts():
     with connect() as con:
         return {t: int(con.execute(f"SELECT COUNT(*) AS n FROM {t}").fetchone()["n"]) for t in TABLES}
 
+
 def recent_documents(limit=100):
     return fetch_all("SELECT source,url,published_at,retrieved_at,title,body_sha256,verification_status "
                      "FROM raw_documents ORDER BY id DESC LIMIT %s", (int(limit),))
+
 
 def recent_model_runs(limit=10):
     return fetch_all("SELECT id,created_at,status,metrics_json FROM model_runs ORDER BY id DESC LIMIT %s",

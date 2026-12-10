@@ -126,3 +126,39 @@ def update_pending_outcomes(limit=500):
 def get_performance_report():
     """Return aggregate forward-test outcomes grouped by original decision."""
     return performance_summary()
+
+
+def wilson_interval(wins, observations, z=1.959963984540054):
+    """Return a 95% Wilson interval for a binomial win rate, or None if empty."""
+    n = int(observations or 0)
+    k = int(wins or 0)
+    if n <= 0:
+        return None, None
+    proportion = k / n
+    denominator = 1 + z * z / n
+    center = (proportion + z * z / (2 * n)) / denominator
+    margin = (
+        z
+        * ((proportion * (1 - proportion) / n + z * z / (4 * n * n)) ** 0.5)
+        / denominator
+    )
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
+def get_decision_quality_report():
+    """Return outcome coverage and matured results by decision and probability band."""
+    from .storage import decision_quality_rows, performance_outcome_counts
+    report = {
+        "coverage": performance_outcome_counts(),
+        "by_decision": decision_quality_rows("decision"),
+        "by_probability": decision_quality_rows("probability"),
+    }
+    for section in ("by_decision", "by_probability"):
+        for row in report[section]:
+            n = int(row.get("observations") or 0)
+            wins = int(row.get("wins") or 0)
+            low, high = wilson_interval(wins, n)
+            row["win_rate"] = wins / n if n else None
+            row["win_rate_95ci_low"] = low
+            row["win_rate_95ci_high"] = high
+    return report

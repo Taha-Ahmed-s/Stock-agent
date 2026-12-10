@@ -104,3 +104,68 @@ def test_outcome_insert_has_matching_placeholders():
         storage.record_performance_outcome(1, "AAA", pd.Timestamp("2026-01-02"), result)
     sql, params = conn.calls[0]
     assert sql.count("%s") == len(params) == 20
+
+
+from agent.performance import wilson_interval, get_decision_quality_report
+
+
+def test_wilson_interval_handles_empty_and_full_win_samples():
+    assert wilson_interval(0, 0) == (None, None)
+    low, high = wilson_interval(10, 10)
+    assert 0 < low < 1
+    assert low < high <= 1
+
+
+def test_wilson_interval_contains_observed_rate():
+    low, high = wilson_interval(6, 10)
+    assert low < 0.6 < high
+
+
+def test_decision_quality_report_adds_sample_aware_win_rates():
+    decision_rows = [{
+        "group_name": "RESEARCH_CANDIDATE", "observations": 10, "wins": 6,
+        "avg_cost_adjusted_return": 0.01,
+        "avg_cost_adjusted_excess_return": 0.005,
+        "avg_benchmark_return": 0.002,
+    }]
+    bucket_rows = [{
+        "group_name": "0.70-0.799", "observations": 4, "wins": 3,
+        "avg_cost_adjusted_return": 0.02,
+        "avg_cost_adjusted_excess_return": 0.01,
+        "avg_benchmark_return": 0.003,
+    }]
+    coverage = {"predictions": 20, "matured": 14, "unavailable": 1, "pending": 5}
+    with patch("agent.storage.decision_quality_rows", side_effect=[decision_rows, bucket_rows]), \
+         patch("agent.storage.performance_outcome_counts", return_value=coverage):
+        report = get_decision_quality_report()
+    row = report["by_decision"][0]
+    assert row["win_rate"] == 0.6
+    assert row["win_rate_95ci_low"] < 0.6 < row["win_rate_95ci_high"]
+    assert report["by_probability"][0]["win_rate"] == 0.75
+    assert report["coverage"]["pending"] == 5
+
+
+def test_decision_quality_rows_rejects_unknown_grouping():
+    with pytest.raises(ValueError, match="group_by"):
+        storage.decision_quality_rows("ticker")
+
+
+def test_probability_bucket_query_has_matured_filter_and_ordered_bands():
+    with patch.object(storage, "fetch_all", return_value=[]) as fetch:
+        storage.decision_quality_rows("probability")
+    sql = fetch.call_args.args[0]
+    assert "p.status = 'matured'" in sql
+    assert "o.probability < 0.50" in sql
+    assert "o.probability < 0.80" in sql
+    assert "ORDER BY CASE" in sql
+
+
+def test_performance_outcome_coverage_counts_pending_predictions():
+    with patch.object(storage, "fetch_all", return_value=[{
+        "predictions": 12, "matured": 7, "unavailable": 1, "pending": 4
+    }]) as fetch:
+        counts = storage.performance_outcome_counts()
+    assert counts["predictions"] == 12
+    assert counts["matured"] == 7
+    assert counts["pending"] == 4
+    assert "LEFT JOIN performance_outcomes" in fetch.call_args.args[0]

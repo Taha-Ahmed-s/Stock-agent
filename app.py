@@ -49,7 +49,7 @@ except Exception as exc:
     st.info("See logs/app.log for details.")
     st.stop()
 
-from agent.storage import (latest_opportunities, table_counts, recent_documents, recent_model_runs)  # noqa: E402
+from agent.storage import (latest_opportunities, table_counts, recent_documents, recent_model_runs)  # noqa: E402\nfrom agent.performance import get_decision_quality_report  # noqa: E402
 from agent.model import load_model  # noqa: E402
 
 

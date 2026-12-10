@@ -1,8 +1,9 @@
 """Forward outcome tracking for stored five-session stock predictions.
 
-This module records realized, adjusted-price outcomes after five shared trading
-sessions and compares each stock with SPY over the same dates. It is an
-observational forward test, not a portfolio backtest.
+Signals are generated from the latest completed daily bar. To avoid assuming
+execution at a close that was already used to calculate the signal, evaluation
+enters at the next shared stock/benchmark session close and exits five shared
+sessions later. This is an observational forward test, not a portfolio backtest.
 """
 import json
 import logging
@@ -33,33 +34,41 @@ def _price_series(frame):
     values = pd.to_numeric(frame[column], errors="coerce")
     result = pd.Series(values.to_numpy(), index=index)
     result = result[~result.index.isna()]
-    # Normalize to dates so provider timezone differences do not break matching.
     result.index = [stamp.date() for stamp in result.index]
     result = result[~result.index.duplicated(keep="last")].dropna()
     return result[result > 0].sort_index()
 
 
 def _evaluate_one(opportunity, stock_frame, benchmark_series, horizon=HORIZON_DAYS):
-    """Calculate an outcome only when both series share entry and exit sessions."""
+    """Evaluate from the first shared session AFTER the signal's price date.
+
+    Missing provider dates are retryable: they remain pending instead of being
+    written as terminal unavailable outcomes. Only malformed stored evidence is
+    terminally unavailable.
+    """
     try:
         evidence = opportunity.get("evidence_json") or "{}"
         if isinstance(evidence, str):
             evidence = json.loads(evidence)
-        entry_date = date.fromisoformat(str(evidence["last_price_date"])[:10])
+        signal_date = date.fromisoformat(str(evidence["last_price_date"])[:10])
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return {"status": "unavailable", "reason": "Missing or invalid prediction price date."}
 
     stock = _price_series(stock_frame)
-    if entry_date not in stock.index:
-        return {"status": "unavailable", "reason": "Prediction entry date is absent from stock price history."}
-    common_dates = sorted(set(stock.index).intersection(benchmark_series.index))
-    if entry_date not in common_dates:
-        return {"status": "pending", "reason": "Benchmark does not yet contain the entry session."}
-    start = common_dates.index(entry_date)
-    exit_index = start + int(horizon)
-    if exit_index >= len(common_dates):
-        return {"status": "pending", "reason": "Five future shared trading sessions are not available yet."}
+    if stock.empty or benchmark_series is None or benchmark_series.empty:
+        return {"status": "pending", "reason": "Stock or benchmark price history is not available yet."}
 
+    common_dates = sorted(
+        d for d in set(stock.index).intersection(benchmark_series.index)
+        if d > signal_date
+    )
+    if not common_dates:
+        return {"status": "pending", "reason": "No shared session after the signal date is available yet."}
+    exit_index = int(horizon)
+    if exit_index >= len(common_dates):
+        return {"status": "pending", "reason": f"{horizon} future shared sessions after entry are not available yet."}
+
+    entry_date = common_dates[0]
     exit_date = common_dates[exit_index]
     stock_entry = float(stock.loc[entry_date])
     stock_exit = float(stock.loc[exit_date])
@@ -84,11 +93,12 @@ def _evaluate_one(opportunity, stock_frame, benchmark_series, horizon=HORIZON_DA
         "horizon_sessions": int(horizon),
         "benchmark_ticker": BENCHMARK_TICKER,
         "price_source": "Yahoo Finance via yfinance; adjusted close",
+        "entry_rule": "next shared trading-session close after signal price date",
     }
 
 
 def update_pending_outcomes(limit=500):
-    """Mature pending predictions; transient provider failures remain retryable."""
+    """Mature pending predictions; provider gaps and failures remain retryable."""
     pending = pending_opportunities(limit)
     if not pending:
         return {"checked": 0, "matured": 0, "unavailable": 0, "pending": 0}
@@ -124,5 +134,5 @@ def update_pending_outcomes(limit=500):
 
 
 def get_performance_report():
-    """Return aggregate forward-test outcomes grouped by original decision."""
+    """Return matured outcomes grouped by decision and forecast-probability band."""
     return performance_summary()

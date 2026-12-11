@@ -125,7 +125,7 @@ def test_retries_transient_provider_failure(monkeypatch):
         calls.append(1)
         if len(calls) == 1:
             raise requests.ConnectionError("temporary connection failure")
-        return FakeResponse({"status": "OK", "results": []})
+        return FakeResponse({"status": "OK", "results": [{"ticker": "AAPL", "name": "Apple Inc.", "market": "stocks", "type": "CS", "active": True}]})
 
     monkeypatch.setattr(historical.requests, "get", get)
     monkeypatch.setattr(historical, "PROVIDER_RETRY_ATTEMPTS", 2)
@@ -134,7 +134,8 @@ def test_retries_transient_provider_failure(monkeypatch):
 
     assert len(calls) == 2
     assert result.pages_fetched == 1
-    assert result.records == ()
+    assert [record.ticker for record in result.records] == ["AAPL"]
+    assert result.records[0].classification == "common_stock"
 
 
 def test_rejects_conflicting_duplicate_identity(monkeypatch):

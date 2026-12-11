@@ -203,6 +203,9 @@ def fetch_historical_universe(as_of_date, api_key=None):
         else:
             url = None
 
+    if not records:
+        raise HistoricalUniverseError("Provider returned an empty historical stock universe.")
+
     unique = {}
     for record in records:
         key = (record.ticker, record.share_class_figi or record.composite_figi or record.cik or "")

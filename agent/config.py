@@ -38,6 +38,7 @@ DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 
 # --- Research settings ---
 SEC_USER_AGENT = os.getenv("SEC_USER_AGENT", "").strip()
+MASSIVE_API_KEY = os.getenv("MASSIVE_API_KEY", "").strip()
 PROVIDER_RETRY_ATTEMPTS = max(1, min(5, _int_env("PROVIDER_RETRY_ATTEMPTS", 3)))
 PROVIDER_RETRY_BASE_DELAY = max(0.0, min(10.0, _float_env("PROVIDER_RETRY_BASE_DELAY", 0.5)))
 DATA_MAX_AGE_DAYS = max(1, min(30, _int_env("DATA_MAX_AGE_DAYS", 7)))

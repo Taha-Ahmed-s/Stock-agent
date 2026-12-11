@@ -131,7 +131,7 @@ def _fetch_page(url, api_key, params=None):
     def request_page():
         response = requests.get(
             url,
-            params=params if params is not None else {"apiKey": api_key},
+            params={**(params or {}), "apiKey": api_key},
             timeout=25,
         )
         response.raise_for_status()

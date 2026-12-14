@@ -234,15 +234,16 @@ def test_run_scan_does_not_record_snapshot_when_universe_provider_fails():
 
 
 def test_training_counts_only_tickers_with_labelled_rows_and_reports_failures():
-    history = sample_prices(300)
+    aapl_history = sample_prices(300)
+    nvda_history = sample_prices(301)
     valid_rows = pd.DataFrame(
         {"feature": [1]}, index=pd.to_datetime(["2026-01-01"])
     )
     outcomes = {
-        "AAPL": history,
-        "MSFT": history.iloc[:100],
-        "NVDA": history,
-        "GOOG": history,
+        "AAPL": aapl_history,
+        "MSFT": aapl_history.iloc[:100],
+        "NVDA": nvda_history,
+        "GOOG": aapl_history.copy(),
     }
 
     def download(ticker, period):

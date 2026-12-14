@@ -29,6 +29,8 @@ XAMPP's MySQL module actually runs **MariaDB**, a MySQL-compatible server. This 
 
 ## Configuration (`.env`)
 
+After cloning the repository, copy `.env.example` to `.env` and replace the database password with the value created by `Install.bat`. Keep `.env` local: it contains credentials and is intentionally excluded from Git. Invalid numeric settings and unsupported log levels now stop startup with a clear configuration error instead of silently falling back to defaults.
+
 Created by `Install.bat`. Never share it. Useful settings:
 
 - `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`: local MySQL connection. Credentials are read only by the Python server and are never sent to the browser.

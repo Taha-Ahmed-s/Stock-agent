@@ -133,3 +133,11 @@ def test_screener_security_filter_rejects_non_common_types_even_with_common_name
             "symbol": "TEST", "securityType": security_type,
             "name": "Example Company Common Stock",
         })
+
+def test_saaqu_acquisition_units_are_not_classified_as_common_stock():
+    from agent.discovery import _is_common_stock_screener_row
+
+    assert not _is_common_stock_screener_row({
+        "symbol": "SAAQU",
+        "name": "Space Asset Acquisition Units",
+    })

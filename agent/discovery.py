@@ -65,12 +65,19 @@ def _is_common_stock_screener_row(row):
         # An unfamiliar explicit type is not evidence of common-stock status.
         return False
 
-    name = str(row.get("name") or "").strip().lower()
+    name = re.sub(r"\s+", " ", str(row.get("name") or "").strip().lower())
     if not name:
         return False
     if any(re.search(r"\b" + re.escape(term) + r"\b", name) for term in _NON_COMMON_TYPE_TERMS):
         return False
-    return True
+
+    # The public Nasdaq screener often supplies a display name but no dedicated
+    # security-type field. A non-empty issuer name is not proof of common stock:
+    # require an explicit common/ordinary-share designation rather than treating
+    # every unrecognised instrument as eligible.
+    return bool(re.search(
+        r"\b(common stock|common shares?|ordinary shares?)\b", name
+    ))
 
 
 def get_us_tickers(limit=5000):

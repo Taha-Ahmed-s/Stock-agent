@@ -81,8 +81,14 @@ def page_overview():
     if not rows:
         st.write("No saved opportunity results yet. Run a scan.")
         return
-    frame = pd.DataFrame(rows)[["ticker", "probability", "expected_return", "risk_score", "decision", "asof"]]
-    frame = frame.rename(columns={"expected_return": "stored_return_metric"})
+    frame = pd.DataFrame(rows)[[
+        "ticker", "probability", "expected_return", "return_metric",
+        "analysis_version", "risk_score", "decision", "asof",
+    ]]
+    frame = frame.rename(columns={
+        "expected_return": "stored_return_value",
+        "return_metric": "return_metric_definition",
+    })
     choice = st.selectbox("Show", ["All"] + sorted(frame["decision"].unique()))
     if choice != "All":
         frame = frame[frame["decision"] == choice]

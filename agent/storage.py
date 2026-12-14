@@ -30,8 +30,9 @@ _PRICE_SQL = ("INSERT INTO prices "
               "volume=VALUES(volume), retrieved_at=VALUES(retrieved_at)")
 
 _OPP_SQL = ("INSERT INTO opportunities "
-            "(ticker,asof,probability,expected_return,risk_score,decision,explanation,evidence_json) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)")
+            "(ticker,asof,probability,expected_return,return_metric,analysis_version,"
+            "risk_score,decision,explanation,evidence_json) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)")
 
 _RUN_SQL = "INSERT INTO model_runs (created_at,status,metrics_json,note) VALUES (%s,%s,%s,%s)"
 
@@ -84,9 +85,15 @@ def save_prices(ticker, frame, source="Yahoo Finance via yfinance"):
 
 def record_opportunity(ticker, asof, probability, expected_return, risk_score,
                        decision, explanation, evidence):
+    evidence = evidence if isinstance(evidence, dict) else {}
+    return_metric = evidence.get("return_metric")
+    analysis_version = evidence.get("analysis_version")
     with connect() as con:
-        con.execute(_OPP_SQL, (ticker, asof, probability, expected_return, risk_score,
-                               decision, explanation, json.dumps(evidence, default=str)))
+        con.execute(_OPP_SQL, (
+            ticker, asof, probability, expected_return, return_metric,
+            analysis_version, risk_score, decision, explanation,
+            json.dumps(evidence, default=str),
+        ))
 
 def record_model_run(status, metrics, note):
     with connect() as con:

@@ -66,3 +66,20 @@ def test_latest_opportunities_clamps_limit():
 def test_table_registry_includes_universe_snapshot_tables():
     assert "universe_snapshots" in storage.TABLES
     assert "universe_snapshot_symbols" in storage.TABLES
+
+
+def test_opportunity_insert_persists_metric_definition_and_version():
+    evidence = {
+        "return_metric": "observed_trailing_5_session_return_not_forecast",
+        "analysis_version": "stage1-return-metric-v2",
+    }
+    conn = run(
+        storage.record_opportunity,
+        "AAPL", storage.utcnow(), 0.6, -0.02, 10.0,
+        "WATCHLIST", "x", evidence,
+    )
+    sql, rows = conn.calls[0]
+    params = rows[0]
+    assert "return_metric,analysis_version" in sql
+    assert params[4] == evidence["return_metric"]
+    assert params[5] == evidence["analysis_version"]

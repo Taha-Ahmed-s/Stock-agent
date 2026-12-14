@@ -37,3 +37,13 @@ def test_universe_snapshot_migration_creates_metadata_and_member_tables():
     assert "symbols_sha256" in text
     assert "retrieved_at" in text
     assert "fk_universe_symbol_snapshot" in text
+
+
+def test_opportunity_metric_metadata_migration_is_additive():
+    text = (config.MIGRATIONS_DIR / "005_opportunity_metric_metadata.sql").read_text(
+        encoding="utf-8"
+    )
+    normalized = " ".join(migrations.split_statements(text)).lower()
+    assert "alter table opportunities" in normalized
+    assert "add column return_metric" in normalized
+    assert "add column analysis_version" in normalized

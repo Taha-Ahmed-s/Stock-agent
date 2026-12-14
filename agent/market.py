@@ -28,30 +28,56 @@ def validate_price_frame(frame):
     missing = [column for column in required if column not in clean.columns]
     if missing:
         raise ValueError(f"Market data is missing required columns: {', '.join(missing)}")
+    original_count = len(clean)
     clean.index = pd.to_datetime(clean.index, errors="coerce")
+    invalid_dates = int(clean.index.isna().sum())
     clean = clean.loc[~clean.index.isna()].sort_index()
+    duplicate_dates = int(clean.index.duplicated(keep="last").sum())
     clean = clean.loc[~clean.index.duplicated(keep="last")]
+
     numeric = required + (["Adj Close"] if "Adj Close" in clean.columns else [])
     for column in numeric:
         clean[column] = pd.to_numeric(clean[column], errors="coerce")
-    clean = clean.dropna(subset=required)
-    finite = pd.Series(
-        np.isfinite(clean[required].to_numpy(dtype=float)).all(axis=1), index=clean.index
-    )
-    positive = (clean[["Open", "High", "Low", "Close"]] > 0).all(axis=1)
-    valid_volume = clean["Volume"] >= 0
+
+    missing_ohlcv = clean[required].isna().any(axis=1)
+    ohlcv_values = clean[required].to_numpy(dtype=float)
+    finite_ohlcv = pd.Series(np.isfinite(ohlcv_values).all(axis=1), index=clean.index)
+    positive_prices = (clean[["Open", "High", "Low", "Close"]] > 0).all(axis=1)
+    nonnegative_volume = clean["Volume"] >= 0
     valid_range = (
         (clean["High"] >= clean["Low"])
         & (clean["High"] >= clean[["Open", "Close"]].max(axis=1))
         & (clean["Low"] <= clean[["Open", "Close"]].min(axis=1))
     )
-    valid = finite & positive & valid_volume & valid_range
+    invalid_adjusted = pd.Series(False, index=clean.index)
     if "Adj Close" in clean.columns:
         adjusted = clean["Adj Close"]
-        valid &= adjusted.isna() | (np.isfinite(adjusted) & (adjusted > 0))
+        invalid_adjusted = adjusted.notna() & (
+            ~np.isfinite(adjusted) | (adjusted <= 0)
+        )
+
+    # Count independent validation reasons; a row may appear in more than one
+    # category, so the category counts are diagnostic and not additive.
+    reasons = {
+        "missing_ohlcv": int(missing_ohlcv.sum()),
+        "non_finite_ohlcv": int((~finite_ohlcv).sum()),
+        "non_positive_ohlc": int((~positive_prices).sum()),
+        "negative_volume": int((~nonnegative_volume).sum()),
+        "inconsistent_ohlc_range": int((~valid_range).sum()),
+        "invalid_adjusted_close": int(invalid_adjusted.sum()),
+    }
+    valid = (
+        ~missing_ohlcv & finite_ohlcv & positive_prices
+        & nonnegative_volume & valid_range & ~invalid_adjusted
+    )
     rejected = int((~valid).sum())
-    if rejected:
-        log.warning("Discarding %d invalid market-data rows", rejected)
+    if invalid_dates or duplicate_dates or rejected:
+        log.warning(
+            "Market-data validation: input_rows=%d invalid_dates=%d "
+            "duplicate_dates=%d rejected_rows=%d rejection_reasons=%s",
+            original_count, invalid_dates, duplicate_dates, rejected,
+            {key: count for key, count in reasons.items() if count},
+        )
     clean = clean.loc[valid].copy()
     if "Adj Close" in clean.columns:
         clean["Adj Close"] = clean["Adj Close"].fillna(clean["Close"])

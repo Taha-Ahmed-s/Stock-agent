@@ -250,3 +250,49 @@ def test_screener_classification_does_not_reject_common_stock_just_for_w_suffix(
     assert discovery._is_common_stock_screener_row(
         {"symbol": "ABW", "securityType": "Common Stock"}
     )
+
+
+def test_price_validation_reports_specific_rejection_reasons(caplog):
+    from agent.market import validate_price_frame
+
+    frame = pd.DataFrame(
+        {
+            "Open": [10.0, 10.0, 10.0, 10.0],
+            "High": [11.0, 11.0, 9.0, 11.0],
+            "Low": [9.0, 9.0, 9.5, 9.0],
+            "Close": [10.5, float("inf"), 10.0, 10.5],
+            "Adj Close": [10.5, 10.5, 10.0, 0.0],
+            "Volume": [1000.0, 1000.0, 1000.0, 1000.0],
+        },
+        index=pd.to_datetime(
+            ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]
+        ),
+    )
+    clean = validate_price_frame(frame)
+    assert len(clean) == 1
+    message = " ".join(record.getMessage() for record in caplog.records)
+    assert "rejected_rows=3" in message
+    assert "non_finite_ohlcv" in message
+    assert "inconsistent_ohlc_range" in message
+    assert "invalid_adjusted_close" in message
+
+
+def test_logging_setup_is_idempotent_after_module_reload(tmp_path):
+    import importlib
+    import logging
+    from agent import logging_setup
+
+    root = logging.getLogger()
+    before = [h for h in root.handlers if getattr(h, "_stock_agent_handler", False)]
+    try:
+        logging_setup.setup_logging(tmp_path, "INFO")
+        importlib.reload(logging_setup)
+        logging_setup.setup_logging(tmp_path, "DEBUG")
+        marked = [h for h in root.handlers if getattr(h, "_stock_agent_handler", False)]
+        assert len(marked) == 1
+        assert marked[0].level == logging.DEBUG
+    finally:
+        for handler in list(root.handlers):
+            if getattr(handler, "_stock_agent_handler", False) and handler not in before:
+                root.removeHandler(handler)
+                handler.close()

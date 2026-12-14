@@ -112,7 +112,14 @@ def train_model(dataset,extra_metrics=None,horizon_sessions=HORIZON_DAYS):
     metrics.update(extra_metrics or {})
     path=MODEL_DIR/"profit_probability.joblib"
     tmp=path.with_suffix(".tmp")
-    joblib.dump({"model":calibrated,"features":FEATURES,"metrics":metrics},tmp)
+    joblib.dump({
+        "model": calibrated,
+        "features": list(FEATURES),
+        "feature_schema_version": "price-volume-v1",
+        "model_version": "direction-5-session-v1",
+        "target_definition": "next_shared_session_entry_then_5_session_stock_return_greater_than_round_trip_cost",
+        "metrics": metrics,
+    },tmp)
     tmp.replace(path)
     record_model_run("trained",metrics,path)
     log.info("Model trained: %s",json.dumps(metrics))
@@ -123,5 +130,26 @@ def load_model():
     return joblib.load(path) if path.exists() else None
 
 def predict(bundle,row):
-    X = pd.DataFrame([{key:row.get(key) for key in FEATURES}])
-    return float(bundle["model"].predict_proba(X)[0,1])
+    """Predict using a schema-checked model bundle.
+
+    Legacy bundles without a stored feature list remain readable for backwards
+    compatibility, but newly trained bundles must match the active schema exactly.
+    """
+    if not isinstance(bundle, dict) or "model" not in bundle:
+        raise ValueError("Model bundle is invalid or missing its model.")
+    stored_features = bundle.get("features")
+    if stored_features is not None and list(stored_features) != list(FEATURES):
+        raise ValueError(
+            "Model feature schema is incompatible with the active application. "
+            "Retrain or explicitly migrate the model before scanning."
+        )
+    if not hasattr(bundle["model"], "predict_proba"):
+        raise ValueError("Model bundle does not contain a probability classifier.")
+    X = pd.DataFrame([{key:row.get(key) for key in FEATURES}], columns=FEATURES)
+    probabilities = np.asarray(bundle["model"].predict_proba(X), dtype=float)
+    if probabilities.ndim != 2 or probabilities.shape != (1, 2):
+        raise ValueError("Model returned an unexpected probability shape.")
+    probability = float(probabilities[0, 1])
+    if not np.isfinite(probability) or not 0 <= probability <= 1:
+        raise ValueError("Model returned an invalid probability.")
+    return probability

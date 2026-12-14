@@ -141,3 +141,24 @@ def test_saaqu_acquisition_units_are_not_classified_as_common_stock():
         "symbol": "SAAQU",
         "name": "Space Asset Acquisition Units",
     })
+
+def test_nasdaq_screener_realistic_security_name_examples():
+    from agent.discovery import _is_common_stock_screener_row
+
+    # Shapes and display names observed in Nasdaq's public screener response.
+    assert not _is_common_stock_screener_row({
+        "symbol": "SAAQU",
+        "name": "Space Asset Acquisition Corp. Units",
+    })
+    assert _is_common_stock_screener_row({
+        "symbol": "AAPL",
+        "name": "Apple Inc. Common Stock",
+    })
+    assert _is_common_stock_screener_row({
+        "symbol": "MSFT",
+        "name": "Microsoft Corporation Common Stock",
+    })
+    assert not _is_common_stock_screener_row({
+        "symbol": "OXBRW",
+        "name": "Oxbridge Re Holdings Limited Warrant expiring 3/26/2029",
+    })

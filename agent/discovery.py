@@ -13,7 +13,7 @@ from .storage import save_documents
 
 log = logging.getLogger(__name__)
 
-TICKER_RE = re.compile(r"(?<![A-Za-z0-9])(\\$)?([A-Z]{1,5})(?![A-Za-z0-9])")
+TICKER_RE = re.compile(r"(?<![A-Za-z0-9])(\$)?([A-Z]{1,5})(?![A-Za-z0-9])")
 NOT_TICKERS = {
     "US", "USA", "UK", "EU", "UN", "CEO", "CFO", "COO", "CTO", "FDA", "SEC", "IPO", "ETF", "GDP",
     "FED", "EPS", "CPI", "PPI", "IRS", "DOJ", "FTC", "NYSE", "NASDAQ", "AI", "IT", "OR", "AND",
@@ -57,7 +57,7 @@ def _is_common_stock_screener_row(row):
         None,
     )
     if raw_type is not None:
-        normalized_type = re.sub(r"\\s+", " ", str(raw_type).strip().lower())
+        normalized_type = re.sub(r"\s+", " ", str(raw_type).strip().lower())
         if normalized_type in _COMMON_TYPE_VALUES:
             return True
         if any(term in normalized_type for term in _NON_COMMON_TYPE_TERMS):
@@ -68,7 +68,7 @@ def _is_common_stock_screener_row(row):
     name = str(row.get("name") or "").strip().lower()
     if not name:
         return False
-    if any(re.search(r"\\b" + re.escape(term) + r"\\b", name) for term in _NON_COMMON_TYPE_TERMS):
+    if any(re.search(r"\b" + re.escape(term) + r"\b", name) for term in _NON_COMMON_TYPE_TERMS):
         return False
     return True
 
@@ -101,7 +101,7 @@ def get_us_tickers(limit=5000):
         )
         for row in rows:
             symbol = (row.get("symbol") or "").strip().upper()
-            if not re.fullmatch(r"[A-Z][A-Z0-9.\\-]{0,9}", symbol):
+            if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
                 continue
             if not _is_common_stock_screener_row(row):
                 excluded += 1
@@ -150,7 +150,7 @@ def fetch_google_news(query=None, max_items=80):
         summary = entry.get("summary", "")
         link = entry.get("link", "")
         published = entry.get("published", "")
-        body = (title + "\\n" + summary).strip()
+        body = (title + "\n" + summary).strip()
         if title and link:
             docs.append(("Google News RSS discovery index", link, published, title, body,
                          "discovered_not_primary"))
@@ -166,7 +166,7 @@ _CIK_CACHE = None
 def _validated_sec_user_agent():
     """Require an operator-supplied SEC identity; never send a placeholder identity."""
     value = (SEC_USER_AGENT or "").strip()
-    email = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", value, re.IGNORECASE)
+    email = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", value, re.IGNORECASE)
     if not value or not email or "example.com" in value.lower():
         raise RuntimeError(
             "SEC requests are disabled. Set SEC_USER_AGENT in .env to an application name "

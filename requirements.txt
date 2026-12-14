@@ -1,0 +1,12 @@
+streamlit>=1.38,<2
+pandas>=2.2,<4
+numpy>=1.26,<3
+yfinance>=0.2.40,<2
+requests>=2.32,<3
+feedparser>=6.0,<7
+scikit-learn>=1.5,<2
+joblib>=1.4,<2
+python-dotenv>=1.0,<2
+PyMySQL>=1.1,<2
+cryptography>=42
+pytest>=8.0

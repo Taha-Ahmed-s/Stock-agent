@@ -26,6 +26,20 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12"]
 
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test-only-password
+          MYSQL_DATABASE: stock_agent_backup_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest-only-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -41,9 +55,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+          sudo apt-get update
+          sudo apt-get install -y default-mysql-client
 
       - name: Compile application modules
-        run: python -m compileall -q agent app.py
+        run: python -m compileall -q agent app.py scripts
 
       - name: Run automated tests
         run: python -m pytest -q
+
+      - name: Verify disposable database backup and restore
+        env:
+          STOCK_AGENT_BACKUP_TEST: "1"
+          STOCK_AGENT_BACKUP_TEST_DATABASE: stock_agent_backup_test
+          BACKUP_TEST_HOST: 127.0.0.1
+          BACKUP_TEST_PORT: "3306"
+          BACKUP_TEST_USER: root
+          BACKUP_TEST_PASSWORD: test-only-password
+        run: python scripts/backup_restore_smoke.py

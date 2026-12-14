@@ -100,3 +100,36 @@ def test_validate_price_frame_rejects_missing_required_columns():
         assert "required columns" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_screener_security_filter_requires_positive_common_stock_evidence():
+    from agent.discovery import _is_common_stock_screener_row
+
+    assert _is_common_stock_screener_row({
+        "symbol": "AAPL", "name": "Apple Inc. Common Stock"
+    })
+    assert _is_common_stock_screener_row({
+        "symbol": "ABC", "securityType": "CS", "name": "Example issuer"
+    })
+    assert not _is_common_stock_screener_row({
+        "symbol": "OXBRW", "name": "Oxbridge Re Holdings Limited"
+    })
+    assert not _is_common_stock_screener_row({
+        "symbol": "PACHW", "name": "Example Acquisition Corp. Warrant"
+    })
+    assert not _is_common_stock_screener_row({
+        "symbol": "UNKNOWN", "name": "Example issuer", "securityType": "OTHER"
+    })
+    assert not _is_common_stock_screener_row({
+        "symbol": "MISSING", "name": ""
+    })
+
+
+def test_screener_security_filter_rejects_non_common_types_even_with_common_name():
+    from agent.discovery import _is_common_stock_screener_row
+
+    for security_type in ("WARRANT", "RIGHT", "UNIT", "PFD", "ETF", "UNKNOWN"):
+        assert not _is_common_stock_screener_row({
+            "symbol": "TEST", "securityType": security_type,
+            "name": "Example Company Common Stock",
+        })

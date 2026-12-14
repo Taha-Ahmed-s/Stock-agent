@@ -83,15 +83,38 @@ def train_from_tickers(tickers, max_tickers=80, progress=None):
 
 def analyze_ticker(ticker, bundle=None):
     history = download_history(ticker, "2y")
+
     if len(history) < 220:
+        log.info(
+            "Analysis skipped for %s: insufficient_history "
+            "(%d rows; need 220)",
+            ticker,
+            len(history),
+        )
         return None
+
     features = calculate_features(history).dropna()
+
     if features.empty:
+        log.warning(
+            "Analysis skipped for %s: no_usable_feature_rows "
+            "(history_rows=%d, feature_columns=%s)",
+            ticker,
+            len(history),
+            list(features.columns),
+        )
         return None
+
     latest = features.iloc[-1]
     bundle = bundle or load_model()
+
     if bundle is None:
+        log.warning(
+            "Analysis skipped for %s: model_unavailable",
+            ticker,
+        )
         return None
+
     probability = predict(bundle, latest.to_dict())
     volatility = float(latest["volatility20"])
     volume_ratio = float(latest["volume_ratio20"])
@@ -105,7 +128,12 @@ def analyze_ticker(ticker, bundle=None):
     # mixing a classifier probability with volatility.
     expected_proxy = float(latest["ret5"])
     if not np.isfinite(expected_proxy):
+        log.warning(
+            "Analysis skipped for %s: invalid_trailing_return",
+            ticker,
+        )
         return None
+        
     if probability >= 0.70 and expected_proxy > ROUND_TRIP_COST and risk < 65:
         decision = "RESEARCH_CANDIDATE"
     elif probability >= 0.55:

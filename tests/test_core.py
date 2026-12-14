@@ -29,6 +29,37 @@ def test_labels_are_binary():
     assert set(frame["target"].unique()).issubset({0,1})
     assert len(frame)>0
 
+def test_training_labels_match_forward_evaluation_entry_and_exit():
+    dates = pd.date_range("2025-01-01", periods=240, freq="B")
+    close = np.full(240, 100.0)
+
+    # Signal at index 205:
+    # Old target: 100 -> 101 over five sessions (positive).
+    # Correct target: 100 -> 100 over five sessions after entry (negative).
+    close[210] = 101.0
+    close[211] = 100.0
+
+    # Signal at index 215:
+    # Entry at 216 = 100; exit at 221 = 101 (positive).
+    close[221] = 101.0
+
+    prices = pd.DataFrame({
+        "Open": close,
+        "High": close * 1.01,
+        "Low": close * 0.99,
+        "Close": close,
+        "Adj Close": close,
+        "Volume": np.full(240, 500000),
+    }, index=dates)
+
+    result = make_training_data(prices, cost=0.002, horizon=5)
+
+    assert result.loc[dates[205], "target"] == 0
+    assert result.loc[dates[215], "target"] == 1
+
+    # The final six signal dates cannot have a complete t+1 to t+6 outcome.
+    assert all(date not in result.index for date in dates[-6:])
+
 def test_range_pct_uses_adjusted_scale():
     prices = sample_prices()
     prices["Adj Close"] = prices["Close"]*0.5   # e.g. heavy dividend/split adjustment

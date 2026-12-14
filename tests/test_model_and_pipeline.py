@@ -72,24 +72,29 @@ def test_analyze_ticker_records_opportunity_with_datetime():
     assert result["evidence"]["return_metric"] == "observed_trailing_5_session_return_not_forecast"
     assert "not a forecast" in result["explanation"]
 
+
 def test_run_scan_filters_unknown_tickers_and_counts_failures():
     news = [{"title": "t", "url": "u", "published": "", "text": "", "tickers": ["AAPL", "ZZZZ"]}]
+
     def fake_analyze(ticker, bundle):
         if ticker == "MSFT":
             raise RuntimeError("boom")
         return {"ticker": ticker, "probability": 0.6, "risk_score": 10.0, "decision": "WATCHLIST"}
+
     with patch.object(pipeline, "fetch_google_news", return_value=news), \
          patch.object(pipeline, "get_us_tickers", return_value=["AAPL", "MSFT", "NVDA"]), \
          patch.object(pipeline, "load_model", return_value={"model": 1}), \
          patch.object(pipeline, "analyze_ticker", side_effect=fake_analyze), \
          patch.object(pipeline, "get_recent_filings_for", return_value=[]):
         out = pipeline.run_scan(10, "q")
+
     assert out["failed"] == ["MSFT"]
     assert [r["ticker"] for r in out["results"]].count("AAPL") == 1
     assert "ZZZZ" not in [r["ticker"] for r in out["results"]]
     assert out["scanned"] == 3
     assert out["queued"] == 3 and out["attempted"] == 3
     assert out["analyzed"] == 2 and out["failed"] == ["MSFT"]
+
 
 def test_scan_limit_is_clamped():
     with patch.object(pipeline, "fetch_google_news", return_value=[]), \

@@ -44,51 +44,76 @@ def extract_tickers(title):
     return sorted(found)
 
 
-def _is_common_stock_screener_row(row):
-    """Fail closed on screener rows explicitly identifying non-common instruments.
 
-    Nasdaq's screener is not a complete security-master feed. This checks available
-    type/name metadata. When type metadata is absent, warrant-style suffixes are
-    treated as ambiguous and excluded; explicit common-stock type takes priority.
-    """
+
+
+def _is_common_stock_screener_row(row):
+    """Accept common stocks using explicit instrument metadata or naming."""
     if not isinstance(row, dict):
         return False
+
+    symbol = str(row.get("symbol") or "").strip().upper()
+
+    if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
+        return False
+
+    name = re.sub(
+        r"\s+",
+        " ",
+        str(row.get("name") or "").strip().lower(),
+    )
+
     raw_type = next(
-        (row.get(key) for key in ("securityType", "security_type", "type", "assetType")
-         if row.get(key) not in (None, "")),
+        (
+            row.get(key)
+            for key in (
+                "securityType",
+                "security_type",
+                "type",
+                "assetType",
+            )
+            if row.get(key) not in (None, "")
+        ),
         None,
     )
-    if raw_type is not None:
-        normalized_type = re.sub(r"\s+", " ", str(raw_type).strip().lower())
-        if normalized_type in _COMMON_TYPE_VALUES:
-            return True
-        if any(term in normalized_type for term in _NON_COMMON_TYPE_TERMS):
-            return False
-        # An unfamiliar explicit type is not evidence of common-stock status.
-        return False
 
-    name = re.sub(r"\s+", " ", str(row.get("name") or "").strip().lower())
+    # Explicit security metadata takes priority.
+    if raw_type is not None:
+        normalized_type = re.sub(
+            r"\s+",
+            " ",
+            str(raw_type).strip().lower(),
+        )
+
+        if normalized_type not in _COMMON_TYPE_VALUES:
+            return False
+
+        # Reject conflicting descriptions.
+        if name and any(
+            re.search(r"\b" + re.escape(term) + r"\b", name)
+            for term in _NON_COMMON_TYPE_TERMS
+        ):
+            return False
+
+        return True
+
+    # Missing metadata: reject known non-common instruments.
     if not name:
         return False
-    if any(re.search(r"\b" + re.escape(term) + r"\b", name) for term in _NON_COMMON_TYPE_TERMS):
+
+    if any(
+        re.search(r"\b" + re.escape(term) + r"\b", name)
+        for term in _NON_COMMON_TYPE_TERMS
+    ):
         return False
 
-    # Without type metadata, warrant-style suffixes are ambiguous.
-    # Exclude these rows rather than feeding likely warrants to the model.
-    # Explicit common-stock metadata above takes priority.
-    symbol = str(row.get("symbol") or "").strip().upper()
-    if re.search(r"(?:W|WS|WT)$", symbol):
-        return False
-
-    # Without a dedicated type field, require positive instrument evidence in
-    # the displayed name. An ordinary issuer name alone cannot distinguish
-    # common shares from units, preferreds, funds, rights, or other securities.
-    # This deliberately fails closed; excluded rows can be reviewed separately.
-    return bool(re.search(
-        r"\b(common stock|common shares|ordinary shares?|class [a-z] common stock)\b",
-        name,
-    ))
-
+    # Require explicit instrument evidence, not just an issuer name.
+    return bool(
+        re.search(
+            r"\b(common stock|common shares|ordinary shares?)\b",
+            name,
+        )
+    )
 
 def get_us_tickers(limit=5000):
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json, text/plain, */*"}

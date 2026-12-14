@@ -40,13 +40,22 @@ def main():
         charset="utf8mb4", autocommit=True,
     )
 
+    created_databases = []
     try:
         with connection.cursor() as cursor:
-            # Fixed disposable names, protected by the explicit opt-in guard above.
-            cursor.execute(f"DROP DATABASE IF EXISTS `{source_db}`")
-            cursor.execute(f"DROP DATABASE IF EXISTS `{restored_db}`")
+            # Never delete pre-existing databases, even if their names match.
+            cursor.execute("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA")
+            existing = {row[0] for row in cursor.fetchall()}
+            collisions = existing.intersection({source_db, restored_db})
+            if collisions:
+                raise RuntimeError(
+                    "Refusing to use pre-existing test database(s): "
+                    + ", ".join(sorted(collisions))
+                )
             cursor.execute(f"CREATE DATABASE `{source_db}` CHARACTER SET utf8mb4")
+            created_databases.append(source_db)
             cursor.execute(f"CREATE DATABASE `{restored_db}` CHARACTER SET utf8mb4")
+            created_databases.append(restored_db)
             cursor.execute(
                 f"CREATE TABLE `{source_db}`.recovery_probe ("
                 "id INT NOT NULL PRIMARY KEY, payload VARCHAR(100) NOT NULL) ENGINE=InnoDB"

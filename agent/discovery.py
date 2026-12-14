@@ -13,12 +13,22 @@ from .storage import save_documents
 
 log = logging.getLogger(__name__)
 
-TICKER_RE = re.compile(r"(?<![A-Za-z0-9])(\$)?([A-Z]{1,5})(?![A-Za-z0-9])")
+TICKER_RE = re.compile(r"(?<![A-Za-z0-9])(\\$)?([A-Z]{1,5})(?![A-Za-z0-9])")
 NOT_TICKERS = {
     "US", "USA", "UK", "EU", "UN", "CEO", "CFO", "COO", "CTO", "FDA", "SEC", "IPO", "ETF", "GDP",
     "FED", "EPS", "CPI", "PPI", "IRS", "DOJ", "FTC", "NYSE", "NASDAQ", "AI", "IT", "OR", "AND",
     "THE", "FOR", "NEW", "ALL", "ARE", "ON", "OF", "TO", "IN", "AT", "BY", "AS", "IS", "UP",
     "NOW", "BIG", "TOP", "BUY", "SELL", "HOLD", "WSJ", "CNBC", "AP", "PR", "TV", "Q",
+}
+
+_NON_COMMON_TYPE_TERMS = (
+    "warrant", "right", "unit", "preferred", "preference", "etf", "etn",
+    "exchange traded fund", "depositary receipt", "depositary share",
+    "subscription receipt", "closed end fund", "fund",
+)
+_COMMON_TYPE_VALUES = {
+    "cs", "common", "common stock", "common shares", "ordinary share",
+    "ordinary shares", "class a common stock", "class b common stock",
 }
 
 
@@ -32,9 +42,41 @@ def extract_tickers(title):
     return sorted(found)
 
 
+def _is_common_stock_screener_row(row):
+    """Fail closed on screener rows explicitly identifying non-common instruments.
+
+    Nasdaq's screener is not a complete security-master feed. This checks available
+    type/name metadata and requires a descriptive name when no explicit common-stock
+    type is supplied. It does not infer instrument type from ticker suffixes.
+    """
+    if not isinstance(row, dict):
+        return False
+    raw_type = next(
+        (row.get(key) for key in ("securityType", "security_type", "type", "assetType")
+         if row.get(key) not in (None, "")),
+        None,
+    )
+    if raw_type is not None:
+        normalized_type = re.sub(r"\\s+", " ", str(raw_type).strip().lower())
+        if normalized_type in _COMMON_TYPE_VALUES:
+            return True
+        if any(term in normalized_type for term in _NON_COMMON_TYPE_TERMS):
+            return False
+        # An unfamiliar explicit type is not evidence of common-stock status.
+        return False
+
+    name = str(row.get("name") or "").strip().lower()
+    if not name:
+        return False
+    if any(re.search(r"\\b" + re.escape(term) + r"\\b", name) for term in _NON_COMMON_TYPE_TERMS):
+        return False
+    return True
+
+
 def get_us_tickers(limit=5000):
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json, text/plain, */*"}
     symbols = set()
+    excluded = 0
     for exchange in ("nasdaq", "nyse", "amex"):
         url = f"https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit={limit}&exchange={exchange}"
 
@@ -59,16 +101,24 @@ def get_us_tickers(limit=5000):
         )
         for row in rows:
             symbol = (row.get("symbol") or "").strip().upper()
-            if re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", symbol):
-                symbols.add(symbol.replace(".", "-"))
+            if not re.fullmatch(r"[A-Z][A-Z0-9.\\-]{0,9}", symbol):
+                continue
+            if not _is_common_stock_screener_row(row):
+                excluded += 1
+                continue
+            symbols.add(symbol.replace(".", "-"))
         time.sleep(0.3)
     if not symbols:
-        raise RuntimeError("Stock universe endpoint returned no symbols.")
+        raise RuntimeError("Stock universe endpoint returned no eligible common-stock symbols.")
+    log.info(
+        "Nasdaq screener universe: %d eligible symbols; %d rows excluded by security metadata",
+        len(symbols), excluded,
+    )
     return sorted(symbols)
 
 
 def common_stock_symbols(symbols):
-    """Plain 1-5 letter symbols only: drops share classes, warrants, units and preferreds."""
+    """Keep syntactically supported symbols; instrument classification occurs at discovery."""
     return [s for s in symbols if re.fullmatch(r"[A-Z]{1,5}", s)]
 
 
@@ -100,7 +150,7 @@ def fetch_google_news(query=None, max_items=80):
         summary = entry.get("summary", "")
         link = entry.get("link", "")
         published = entry.get("published", "")
-        body = (title + "\n" + summary).strip()
+        body = (title + "\\n" + summary).strip()
         if title and link:
             docs.append(("Google News RSS discovery index", link, published, title, body,
                          "discovered_not_primary"))
@@ -116,7 +166,7 @@ _CIK_CACHE = None
 def _validated_sec_user_agent():
     """Require an operator-supplied SEC identity; never send a placeholder identity."""
     value = (SEC_USER_AGENT or "").strip()
-    email = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", value, re.IGNORECASE)
+    email = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", value, re.IGNORECASE)
     if not value or not email or "example.com" in value.lower():
         raise RuntimeError(
             "SEC requests are disabled. Set SEC_USER_AGENT in .env to an application name "

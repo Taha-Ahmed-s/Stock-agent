@@ -15,8 +15,7 @@ import pymysql
 def main():
     if os.getenv("STOCK_AGENT_BACKUP_TEST") != "1":
         raise SystemExit("Refusing to run: set STOCK_AGENT_BACKUP_TEST=1 explicitly.")
-    guard_name = os.getenv("STOCK_AGENT_BACKUP_TEST_DATABASE", "")
-    if guard_name != "stock_agent_backup_test":
+    if os.getenv("STOCK_AGENT_BACKUP_TEST_DATABASE") != "stock_agent_backup_test":
         raise SystemExit(
             "Refusing to run: STOCK_AGENT_BACKUP_TEST_DATABASE must be exactly "
             "'stock_agent_backup_test'."
@@ -43,7 +42,7 @@ def main():
 
     try:
         with connection.cursor() as cursor:
-            # These names are fixed and only reachable after the explicit opt-in guard.
+            # Fixed disposable names, protected by the explicit opt-in guard above.
             cursor.execute(f"DROP DATABASE IF EXISTS `{source_db}`")
             cursor.execute(f"DROP DATABASE IF EXISTS `{restored_db}`")
             cursor.execute(f"CREATE DATABASE `{source_db}` CHARACTER SET utf8mb4")
@@ -73,11 +72,12 @@ def main():
             except OSError:
                 pass
 
-            subprocess.run(
-                [dump_bin, f"--defaults-extra-file={defaults_file}",
-                 "--single-transaction", "--routines", "--skip-comments", source_db],
-                check=True, stdout=dump_file.open("wb"), stderr=subprocess.PIPE,
-            )
+            with dump_file.open("wb") as dump_output:
+                subprocess.run(
+                    [dump_bin, f"--defaults-extra-file={defaults_file}",
+                     "--single-transaction", "--routines", "--skip-comments", source_db],
+                    check=True, stdout=dump_output, stderr=subprocess.PIPE,
+                )
             if not dump_file.is_file() or dump_file.stat().st_size == 0:
                 raise RuntimeError("Database dump was empty.")
 

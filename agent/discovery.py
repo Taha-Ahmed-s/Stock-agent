@@ -22,9 +22,11 @@ NOT_TICKERS = {
 }
 
 _NON_COMMON_TYPE_TERMS = (
-    "warrant", "right", "unit", "preferred", "preference", "etf", "etn",
-    "exchange traded fund", "depositary receipt", "depositary share",
-    "subscription receipt", "closed end fund", "fund",
+    "warrant", "warrants", "right", "rights", "unit", "units",
+    "preferred", "preference", "etf", "etn", "exchange traded fund",
+    "depositary receipt", "depositary receipts", "depositary share",
+    "depositary shares", "subscription receipt", "subscription receipts",
+    "closed end fund", "fund",
 )
 _COMMON_TYPE_VALUES = {
     "cs", "common", "common stock", "common shares", "ordinary share",

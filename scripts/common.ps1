@@ -5,10 +5,31 @@ Set-Location $script:Root
 New-Item -ItemType Directory -Force -Path (Join-Path $script:Root "logs") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $script:Root "run") | Out-Null
 $script:LogFile = Join-Path $script:Root "logs\launcher.log"
+$script:MaxLogBytes = 1MB
+$script:LogBackupCount = 5
+
+function Rotate-LogIfNeeded {
+    try {
+        if (-not (Test-Path $script:LogFile)) { return }
+        if ((Get-Item $script:LogFile).Length -lt $script:MaxLogBytes) { return }
+        for ($i = $script:LogBackupCount - 1; $i -ge 1; $i--) {
+            $source = "$($script:LogFile).$i"
+            $target = "$($script:LogFile).$($i + 1)"
+            if (Test-Path $source) { Move-Item -Force $source $target }
+        }
+        if (Test-Path "$($script:LogFile).$($script:LogBackupCount)") {
+            Remove-Item -Force "$($script:LogFile).$($script:LogBackupCount)"
+        }
+        Move-Item -Force $script:LogFile "$($script:LogFile).1"
+    } catch {}
+}
 
 function Write-Log([string]$level, [string]$message, [string]$color) {
     Write-Host ("[{0}] {1}" -f $level, $message) -ForegroundColor $color
-    try { Add-Content -Path $script:LogFile -Value ("{0} [{1}] {2}" -f (Get-Date -Format s), $level, $message) } catch {}
+    try {
+        Rotate-LogIfNeeded
+        Add-Content -Path $script:LogFile -Value ("{0} [{1}] {2}" -f (Get-Date -Format s), $level, $message)
+    } catch {}
 }
 function Write-Info([string]$m) { Write-Log "INFO " $m "Cyan" }
 function Write-Ok([string]$m)   { Write-Log " OK  " $m "Green" }
@@ -122,7 +143,10 @@ function Get-AppState {
 
 function Write-MysqlClientFile([hashtable]$envMap) {
     $file = Join-Path $env:TEMP ("stock_agent_{0}.cnf" -f ([guid]::NewGuid().ToString("N")))
-    $content = "[client]`r`nuser=$(Get-Setting $envMap 'DB_USER' 'stock_agent')`r`npassword=`"$(Get-Setting $envMap 'DB_PASSWORD' '')`"`r`nhost=$(Get-Setting $envMap 'DB_HOST' '127.0.0.1')`r`nport=$(Get-Setting $envMap 'DB_PORT' '3306')`r`n"
+    $content = "[client]`r`nuser=$(Get-Setting $envMap 'DB_USER' 'stock_agent')`r`npassword=`"$(Get-Setting $envMap 'DB_PASSWORD' '')`"`r
+host=$(Get-Setting $envMap 'DB_HOST' '127.0.0.1')`r
+port=$(Get-Setting $envMap 'DB_PORT' '3306')`r
+"
     Set-Content -Path $file -Value $content -Encoding ASCII
     return $file
 }

@@ -205,9 +205,9 @@ def test_price_validation_rejects_infinite_adjusted_close_but_keeps_missing_fall
 
 def test_empty_exchange_response_is_allowed_when_other_exchanges_have_symbols(monkeypatch):
     responses = {
-        "nasdaq": {"data": {"table": {"rows": [{"symbol": "AAPL"}]}}},
+        "nasdaq": {"data": {"table": {"rows": [{"symbol": "AAPL", "name": "Apple Inc."}]}}},
         "nyse": {"data": {"table": {"rows": []}}},
-        "amex": {"data": {"table": {"rows": [{"symbol": "SPY"}]}}},
+        "amex": {"data": {"table": {"rows": [{"symbol": "SPY", "name": "SPDR S&P 500 ETF Trust"}]}}},
     }
 
     class FakeResponse:
@@ -226,4 +226,27 @@ def test_empty_exchange_response_is_allowed_when_other_exchanges_have_symbols(mo
 
     monkeypatch.setattr(discovery.requests, "get", get)
     monkeypatch.setattr(discovery.time, "sleep", lambda _: None)
-    assert discovery.get_us_tickers() == ["AAPL", "SPY"]
+    assert discovery.get_us_tickers() == ["AAPL"]
+
+
+
+@pytest.mark.parametrize(
+    "row, expected",
+    [
+        ({"symbol": "AAPL", "securityType": "Common Stock"}, True),
+        ({"symbol": "OXBRW", "securityType": "Warrant"}, False),
+        ({"symbol": "BDMDW", "name": "Example Warrant"}, False),
+        ({"symbol": "SPY", "name": "SPDR S&P 500 ETF Trust"}, False),
+        ({"symbol": "MSFT", "name": "Microsoft Corporation"}, True),
+        ({"symbol": "UNKNOWN"}, False),
+        ({"symbol": "ABC", "securityType": "unrecognized"}, False),
+    ],
+)
+def test_screener_row_classification_uses_metadata_not_ticker_suffix(row, expected):
+    assert discovery._is_common_stock_screener_row(row) is expected
+
+
+def test_screener_classification_does_not_reject_common_stock_just_for_w_suffix():
+    assert discovery._is_common_stock_screener_row(
+        {"symbol": "ABW", "securityType": "Common Stock"}
+    )

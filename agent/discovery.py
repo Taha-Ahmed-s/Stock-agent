@@ -48,8 +48,8 @@ def _is_common_stock_screener_row(row):
     """Fail closed on screener rows explicitly identifying non-common instruments.
 
     Nasdaq's screener is not a complete security-master feed. This checks available
-    type/name metadata and requires a descriptive name when no explicit common-stock
-    type is supplied. It does not infer instrument type from ticker suffixes.
+    type/name metadata. When type metadata is absent, warrant-style suffixes are
+    treated as ambiguous and excluded; explicit common-stock type takes priority.
     """
     if not isinstance(row, dict):
         return False
@@ -71,6 +71,13 @@ def _is_common_stock_screener_row(row):
     if not name:
         return False
     if any(re.search(r"\b" + re.escape(term) + r"\b", name) for term in _NON_COMMON_TYPE_TERMS):
+        return False
+
+    # Without type metadata, warrant-style suffixes are ambiguous.
+    # Exclude these rows rather than feeding likely warrants to the model.
+    # Explicit common-stock metadata above takes priority.
+    symbol = str(row.get("symbol") or "").strip().upper()
+    if re.search(r"(?:W|WS|WT)$", symbol):
         return False
 
     # Nasdaq's public screener commonly omits a dedicated security-type field.

@@ -9,7 +9,7 @@ from .discovery import common_stock_symbols
 from .storage import record_universe_snapshot
 
 UNIVERSE_SOURCE = "Nasdaq screener API (NASDAQ/NYSE/AMEX)"
-UNIVERSE_FILTER_VERSION = "common-stock-1-5-alpha-v1"
+UNIVERSE_FILTER_VERSION = "common-stock-metadata-v2"
 
 
 def record_observed_universe_snapshot(symbols, as_of_date=None):

@@ -1,5 +1,6 @@
 import logging
 import random
+from collections import Counter
 from datetime import datetime, timezone
 
 import numpy as np
@@ -15,6 +16,20 @@ log = logging.getLogger(__name__)
 __all__ = ["train_from_tickers", "analyze_ticker", "latest_opportunities"]
 
 
+def _training_failure_reason(exc):
+    """Map provider exceptions to stable, non-sensitive diagnostic categories."""
+    message = str(exc).lower()
+    if "no usable price rows" in message or "no rows" in message or "no data" in message:
+        return "no_usable_price_rows"
+    if "stale" in message:
+        return "stale_price_data"
+    if "future bar" in message:
+        return "future_dated_price_data"
+    if "rate limit" in message or "too many requests" in message:
+        return "provider_rate_limited"
+    return "provider_or_validation_error"
+
+
 def train_from_tickers(tickers, max_tickers=80, progress=None):
     """Train on a seeded random sample of eligible common-stock symbols."""
     pool = common_stock_symbols(tickers)
@@ -25,21 +40,29 @@ def train_from_tickers(tickers, max_tickers=80, progress=None):
     sample = random.Random(TRAIN_SEED).sample(
         pool, min(max_tickers, len(pool))
     )
-    datasets, failed = [], 0
+    datasets, failures = [], []
     for i, ticker in enumerate(sample):
         if progress:
             progress(i, len(sample), ticker)
         try:
             history = download_history(ticker, "5y")
             if len(history) < 260:
-                failed += 1
+                failures.append({"ticker": ticker, "reason": "insufficient_history"})
+                log.warning(
+                    "Training ticker %s skipped: insufficient history (%d rows; need 260)",
+                    ticker, len(history),
+                )
                 continue
-            datasets.append(
-                make_training_data(history, ROUND_TRIP_COST, HORIZON_DAYS)
-            )
+            training_data = make_training_data(history, ROUND_TRIP_COST, HORIZON_DAYS)
+            if training_data.empty:
+                failures.append({"ticker": ticker, "reason": "insufficient_labelled_rows"})
+                log.warning("Training ticker %s skipped: no labelled feature rows", ticker)
+                continue
+            datasets.append(training_data)
         except Exception as exc:
-            failed += 1
-            log.warning("Training download failed for %s: %s", ticker, exc)
+            reason = _training_failure_reason(exc)
+            failures.append({"ticker": ticker, "reason": reason})
+            log.warning("Training download failed for %s (%s): %s", ticker, reason, exc)
     if not datasets:
         raise RuntimeError(
             "No historical price datasets downloaded. Check your internet connection; "
@@ -49,7 +72,11 @@ def train_from_tickers(tickers, max_tickers=80, progress=None):
     extra = {
         "tickers_requested": len(sample),
         "tickers_used": len(datasets),
-        "tickers_failed": failed,
+        "tickers_failed": len(failures),
+        "training_failure_reasons": dict(sorted(Counter(
+            item["reason"] for item in failures
+        ).items())),
+        "training_failures": failures,
     }
     return train_model(combined, extra)
 

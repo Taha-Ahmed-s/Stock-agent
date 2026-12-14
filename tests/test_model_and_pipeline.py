@@ -230,3 +230,49 @@ def test_run_scan_does_not_record_snapshot_when_universe_provider_fails():
     save.assert_not_called()
     assert out["universe_error"] == "provider unavailable"
     assert out["universe_snapshot"] is None
+
+
+
+def test_training_counts_only_tickers_with_labelled_rows_and_reports_failures():
+    aapl_history = sample_prices(300)
+    nvda_history = sample_prices(301)
+    valid_rows = pd.DataFrame(
+        {"feature": [1]}, index=pd.to_datetime(["2026-01-01"])
+    )
+    outcomes = {
+        "AAPL": aapl_history,
+        "MSFT": aapl_history.iloc[:100],
+        "NVDA": nvda_history,
+        "GOOG": aapl_history.copy(),
+    }
+
+    def download(ticker, period):
+        if ticker == "GOOG":
+            raise RuntimeError("Market-data provider returned no usable price rows.")
+        return outcomes[ticker]
+
+    def make_data(frame, cost, horizon):
+        if frame is outcomes["NVDA"]:
+            return valid_rows.iloc[:0]
+        return valid_rows
+
+    with patch.object(analyzer, "download_history", side_effect=download), \
+         patch.object(analyzer, "make_training_data", side_effect=make_data), \
+         patch.object(analyzer, "train_model", return_value=("model", {"ok": True})) as train:
+        result = analyzer.train_from_tickers(
+            ["AAPL", "MSFT", "NVDA", "GOOG"], max_tickers=4
+        )
+
+    assert result == ("model", {"ok": True})
+    metrics = train.call_args.args[1]
+    assert metrics["tickers_requested"] == 4
+    assert metrics["tickers_used"] == 1
+    assert metrics["tickers_failed"] == 3
+    assert metrics["training_failure_reasons"] == {
+        "insufficient_history": 1,
+        "insufficient_labelled_rows": 1,
+        "no_usable_price_rows": 1,
+    }
+    assert {item["ticker"] for item in metrics["training_failures"]} == {
+        "MSFT", "NVDA", "GOOG"
+    }

@@ -184,12 +184,10 @@ def decision_quality_rows(group_by="decision"):
             "WHEN o.probability < 0.80 THEN '0.70-0.799' "
             "ELSE '>=0.80' END"
         )
-        order_expr = (
-            "CASE WHEN o.probability < 0.50 THEN 1 "
-            "WHEN o.probability < 0.55 THEN 2 "
-            "WHEN o.probability < 0.70 THEN 3 "
-            "WHEN o.probability < 0.80 THEN 4 ELSE 5 END"
-        )
+        # Ordering by raw probability is rejected by MySQL with
+        # ONLY_FULL_GROUP_BY because that expression is not grouped.
+        # MIN preserves ascending probability-band order within each group.
+        order_expr = "MIN(o.probability) ASC"
     else:
         raise ValueError("group_by must be 'decision' or 'probability'")
     sql = (

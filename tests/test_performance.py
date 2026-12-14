@@ -175,7 +175,8 @@ def test_probability_bucket_query_has_matured_filter_and_ordered_bands():
     assert "p.status = 'matured'" in sql
     assert "o.probability < 0.50" in sql
     assert "o.probability < 0.80" in sql
-    assert "ORDER BY CASE" in sql
+    assert "ORDER BY MIN(o.probability) ASC" in sql
+    assert "ORDER BY CASE WHEN o.probability" not in sql
 
 
 def test_performance_outcome_coverage_counts_pending_predictions():

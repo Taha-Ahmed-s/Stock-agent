@@ -98,10 +98,12 @@ def main():
             raise RuntimeError(f"Restored rows did not match: {actual!r}")
         print("PASS: database dump created, restored into a separate database, and verified.")
     finally:
-        with connection.cursor() as cursor:
-            cursor.execute(f"DROP DATABASE IF EXISTS `{source_db}`")
-            cursor.execute(f"DROP DATABASE IF EXISTS `{restored_db}`")
-        connection.close()
+        try:
+            with connection.cursor() as cursor:
+                for database in reversed(created_databases):
+                    cursor.execute(f"DROP DATABASE IF EXISTS `{database}`")
+        finally:
+            connection.close()
 
 
 if __name__ == "__main__":

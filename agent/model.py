@@ -143,12 +143,21 @@ def predict(bundle,row):
             "Model feature schema is incompatible with the active application. "
             "Retrain or explicitly migrate the model before scanning."
         )
+    stored_schema = bundle.get("feature_schema_version")
+    if stored_schema is not None and stored_schema != "price-volume-v1":
+        raise ValueError(
+            "Model feature schema version is unsupported by the active application."
+        )
     if not hasattr(bundle["model"], "predict_proba"):
         raise ValueError("Model bundle does not contain a probability classifier.")
     X = pd.DataFrame([{key:row.get(key) for key in FEATURES}], columns=FEATURES)
     probabilities = np.asarray(bundle["model"].predict_proba(X), dtype=float)
     if probabilities.ndim != 2 or probabilities.shape != (1, 2):
         raise ValueError("Model returned an unexpected probability shape.")
+    if not np.isfinite(probabilities).all() or (probabilities < 0).any() or (probabilities > 1).any():
+        raise ValueError("Model returned invalid class probabilities.")
+    if not np.isclose(float(probabilities.sum()), 1.0, atol=1e-6):
+        raise ValueError("Model class probabilities must sum to 1.")
     probability = float(probabilities[0, 1])
     if not np.isfinite(probability) or not 0 <= probability <= 1:
         raise ValueError("Model returned an invalid probability.")

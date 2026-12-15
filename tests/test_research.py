@@ -12,7 +12,10 @@ from agent.research import (
 def prices(values, dates=None):
     dates = pd.bdate_range("2024-01-02", periods=len(values)) if dates is None else dates
     values = np.asarray(values, dtype=float)
-    return pd.DataFrame({"Adj Close": values, "Close": values}, index=dates)
+    return pd.DataFrame({
+        "Open": values, "High": values * 1.01, "Low": values * 0.99,
+        "Close": values, "Adj Close": values, "Volume": np.full(len(values), 1_000_000),
+    }, index=dates)
 
 
 def test_builds_direction_and_relative_targets_for_all_horizons():

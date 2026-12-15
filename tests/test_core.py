@@ -76,7 +76,7 @@ def test_single_letters_and_acronyms_ignored_unless_cashtag():
     assert extract_tickers("$A jumps")==["A"]
 
 def test_common_stock_filter():
-    assert common_stock_symbols(["AAPL","BRK-B","WARRANTW1","MSFT"])==["AAPL","MSFT"]
+    assert common_stock_symbols(["AAPL","BRK-B","WARRANTW1","MSFT"])==["AAPL","BRK-B","MSFT"]
 
 def test_validation_helpers():
     assert clean_news_query("   ","default")=="default"

@@ -125,7 +125,7 @@ def test_observed_snapshot_applies_common_stock_filter_and_labels_source():
         )
     assert result == {"id": 4}
     kwargs = save.call_args.kwargs
-    assert kwargs["symbols"] == ["AAPL", "MSFT"]
+    assert kwargs["symbols"] == ["AAPL", "BRK-B", "MSFT"]
     assert kwargs["source"] == universe.UNIVERSE_SOURCE
     assert kwargs["filter_version"] == universe.UNIVERSE_FILTER_VERSION
 

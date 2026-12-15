@@ -2,9 +2,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from agent import research
 from agent.research import (
-    RESEARCH_TARGET_VERSION, ResearchDataError,
-    build_multi_horizon_targets, purged_walk_forward_splits,
+    RESEARCH_TARGET_VERSION, ResearchDataError, build_multi_horizon_targets,
+    build_research_panel, evaluate_walk_forward, purged_walk_forward_splits,
 )
 
 
@@ -37,11 +38,17 @@ def test_labels_use_only_shared_sessions_and_leave_unmatured_missing():
     assert pd.isna(result.iloc[-1]["outperform_5"])
 
 
-def test_rejects_invalid_price_history_and_cost():
+def test_rejects_invalid_price_history_cost_and_empty_calendar():
     with pytest.raises(ResearchDataError):
         build_multi_horizon_targets(pd.DataFrame(), prices([1, 2, 3]))
     with pytest.raises(ValueError, match="cost"):
         build_multi_horizon_targets(prices([1, 2, 3]), prices([1, 2, 3]), cost=-1)
+    with pytest.raises(ValueError, match="cost"):
+        build_multi_horizon_targets(prices([1, 2, 3]), prices([1, 2, 3]), cost=float("nan"))
+    stock = prices([1, 2], pd.to_datetime(["2024-01-01", "2024-01-02"]))
+    benchmark = prices([1, 2], pd.to_datetime(["2024-02-01", "2024-02-02"]))
+    with pytest.raises(ResearchDataError, match="shared"):
+        build_multi_horizon_targets(stock, benchmark)
 
 
 def test_walk_forward_purges_by_sessions_and_actual_label_end_dates():
@@ -61,7 +68,7 @@ def test_walk_forward_purges_by_sessions_and_actual_label_end_dates():
         assert set(fold.train_indices).isdisjoint(set(fold.test_indices))
 
 
-def test_walk_forward_rejects_bad_or_insufficient_dates():
+def test_walk_forward_rejects_bad_or_insufficient_dates_and_alignment():
     with pytest.raises(ValueError, match="valid timestamps"):
         list(purged_walk_forward_splits(["bad-date"]))
     with pytest.raises(ValueError, match="not enough"):
@@ -69,11 +76,39 @@ def test_walk_forward_rejects_bad_or_insufficient_dates():
             pd.bdate_range("2024-01-01", periods=30),
             n_splits=4, test_size=5, embargo_sessions=20
         ))
-
-
-def test_walk_forward_rejects_misaligned_label_end_dates():
     with pytest.raises(ValueError, match="align"):
         list(purged_walk_forward_splits(
             pd.bdate_range("2024-01-01", periods=50),
             n_splits=2, test_size=5, label_end_dates=[]
         ))
+
+
+def test_research_panel_joins_causal_features_and_labels(monkeypatch):
+    dates = pd.bdate_range("2023-01-02", periods=260)
+    stock = prices(np.linspace(50, 90, len(dates)), dates)
+    benchmark = prices(np.linspace(100, 110, len(dates)), dates)
+    from agent.market import calculate_features
+    monkeypatch.setattr(research, "DEFAULT_HORIZONS", (5,))
+    panel = build_research_panel("aapl", stock, benchmark, cost=0.0, horizons=(5,))
+    assert not panel.empty
+    assert panel.ticker.eq("AAPL").all()
+    assert panel.benchmark_ticker.eq("SPY").all()
+    assert panel.target_version.eq(RESEARCH_TARGET_VERSION).all()
+    assert {"direction_5", "outperform_5", "label_end_date_5", "ret5"}.issubset(panel.columns)
+
+
+def test_walk_forward_evaluation_runs_and_reports_prevalence_baseline():
+    dates = pd.bdate_range("2018-01-01", periods=220)
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=len(dates))
+    y = (x + rng.normal(scale=0.7, size=len(dates)) > 0).astype(int)
+    frame = pd.DataFrame({"signal_date": dates, "feature": x, "target": y,
+                          "label_end": dates + pd.offsets.BDay(5)})
+    result = evaluate_walk_forward(
+        frame, "target", ["feature"], label_end_column="label_end",
+        n_splits=3, test_size=25, embargo_sessions=20,
+    )
+    assert result["evaluated_folds"] == 3
+    assert result["mean_brier_score"] is not None
+    assert result["mean_prevalence_baseline_brier"] is not None
+    assert result["warning"].startswith("Research evaluation only")

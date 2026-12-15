@@ -166,8 +166,18 @@ def get_us_tickers(limit=5000):
 
 
 def common_stock_symbols(symbols):
-    """Keep syntactically supported symbols; instrument classification occurs at discovery."""
-    return [s for s in symbols if re.fullmatch(r"[A-Z]{1,5}", s)]
+    """Keep plain common symbols and standard A/B class-share symbols.
+
+    Exchange discovery performs instrument classification using screener metadata
+    before this syntax filter. The suffix allow-list deliberately avoids treating
+    common unit, warrant, right and preferred suffixes as common stock.
+    """
+    pattern = re.compile(r"(?:[A-Z]{1,5}|[A-Z]{1,4}-[AB])")
+    return [
+        str(symbol).strip().upper()
+        for symbol in symbols
+        if pattern.fullmatch(str(symbol).strip().upper())
+    ]
 
 
 def fetch_google_news(query=None, max_items=80):

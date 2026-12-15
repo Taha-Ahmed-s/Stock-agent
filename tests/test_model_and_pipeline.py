@@ -137,7 +137,7 @@ def test_scan_selection_filters_symbols_and_rotates_deterministically():
     )
     assert first == repeated
     assert first[0] == "NVDA"
-    assert set(first).issubset({"AAPL", "MSFT", "NVDA", "GOOG"})
+    assert set(first).issubset({"AAPL", "BRK-B", "MSFT", "NVDA", "GOOG"})
     assert len(first) == 4
     assert first != next_day
 
@@ -181,7 +181,7 @@ def test_run_scan_excludes_non_common_share_classes():
 
 def test_training_rejects_universe_without_eligible_common_stocks():
     with pytest.raises(ValueError, match="No eligible common-stock symbols"):
-        analyzer.train_from_tickers(["BRK-B", "XYZ-U", "ABC-P"])
+        analyzer.train_from_tickers(["XYZ-U", "ABC-P"])
 
 
 def test_run_scan_continues_when_news_provider_is_unavailable():
